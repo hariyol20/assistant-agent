@@ -298,3 +298,13 @@ def test_llm_jam_tanpa_kata_jam(talk_llm, fake_llm, session_factory):
     fake_llm.push_calls(("add_task", {"items": [{"title": "Rapat", "date_text": "besok", "time_text": "10"}]}))
     talk_llm("besok jam 10 rapat")
     assert ("Rapat", date(2026, 12, 18), time(10, 0), "open") in summary(session_factory)
+
+
+def test_selesai_sisa_hari_ini_hanya_untuk_tugas_hari_ini(talk):
+    talk("jam 3 sore meeting")
+    talk("jam 5 sore belanja")
+    talk("besok jam 10 rapat")
+    reply = talk("rapat udah selesai")  # tugas besok: jangan sebut "hari ini"
+    assert "Selesai: Rapat" in reply and "hari ini" not in reply
+    assert "Sisa hari ini: 1 tugas." in talk("meeting udah selesai")
+    assert "Tugas hari ini beres semua" in talk("belanja udah selesai")

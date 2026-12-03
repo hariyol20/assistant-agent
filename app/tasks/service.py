@@ -357,8 +357,10 @@ def update_task(
         t.status, t.completed_at = "done", ctx.now
         s.flush()
         log_action(ctx, "task", t.id, "update", before, task_snapshot(t))
-        left = s.scalar(select(func.count()).select_from(Task).where(Task.status == "open", Task.due_date == today))
-        extra = f"\nSisa hari ini: {left} tugas." if left else "\nTugas hari ini beres semua 🎉"
+        extra = ""
+        if t.due_date == today:  # sisa hari ini hanya relevan untuk tugas hari ini
+            left = s.scalar(select(func.count()).select_from(Task).where(Task.status == "open", Task.due_date == today))
+            extra = f"\nSisa hari ini: {left} tugas." if left else "\nTugas hari ini beres semua 🎉"
         return f"✅ Selesai: {label}. Mantap!{extra}\n{UNDO_HINT}"
     if action == "reopen":
         before = task_snapshot(t)
