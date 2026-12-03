@@ -1,0 +1,281 @@
+# HANDOFF: Asisten Pribadi AI (Telegram) — status per 3 Des 2026, 12:40 WIB
+
+Aturan prioritas: dokumen ini > perubahan v0.4 (di sini) > PRD v0.3 (docs/PRD-v0.3.md).
+Bagian PRD v0.3 yang tidak disebut di sini tetap berlaku (fungsional F/T/K/J, tool agent,
+system prompt, contoh interaksi, non-fungsional, metrik).
+Pengguna: tunggal (pemilik). Bahasa bot: Indonesia santai. Zona waktu: Asia/Jakarta, simpan UTC.
+
+## 1. Ringkasan proyek
+Asisten pribadi AI lewat chat dengan tiga modul: (1) To-Do & Jadwal, (2) Keuangan anak kos
+(siklus anggaran, jatah harian), (3) Pencari Kerja bidang data (rekomendasi saja, tidak melamar
+otomatis). LLM hanya memilih tool dan mengisi parameter; semua angka dan data dari database.
+Target biaya Rp0.
+
+## 2. Keputusan final (urut kronologis)
+1. To-do pakai database sendiri; chat adalah antarmuka utama.
+2. Dibangun dengan Claude Code; layanan Python (FastAPI). n8n tidak dipakai.
+3. ~~WhatsApp Cloud API~~ -> **Telegram Bot API** (lihat bagian 7).
+4. Fokus lowongan: Data Analyst, Data Scientist, Research Analyst, BI/Analytics, dst. Sumber hanya yang resmi.
+5. Ringkasan pagi 05.00 WIB (dalam praktik 05.00-05.15, lihat bagian 5).
+6. Keuangan untuk anak kos: anggaran per siklus, jatah harian, tagihan rutin.
+7. Biaya target Rp0 (free tier).
+8. ~~VM GCP e2-micro~~ -> **Vercel Hobby + Neon Postgres** (lihat bagian 7).
+9. Gmail boleh dibaca agent: label "Lowongan", read-only (Sprint 5-6).
+10. Pengingat boleh kapan saja; jam tenang aktif 22.00-03.00 (hanya pesan proaktif).
+11. Kos jatuh tempo tanggal 20, sudah termasuk air. Listrik token prabayar (~Rp150.000/bln, estimasi), dicatat manual, bukan tagihan rutin.
+12. Pemasukan dasar tetap Rp5.729.000. Pemasukan tambahan tidak pasti: dicatat `income_kind='extra'`, tidak mengubah anggaran dasar; agent bertanya sekali "masuk ke mana: tabungan, cadangan, atau jatah biasa?".
+13. Logika siklus minimal masuk **Sprint 1** (bukan Sprint 3).
+14. Database: **Postgres (Neon)**, bukan SQLite (serverless tidak punya disk persisten).
+15. Skill CV: SQL (MySQL), Python, R Studio, Google Data Studio (kini Looker Studio), Power BI. Statistika/ML belum disebut (tanya di Sprint 5). Power BI dan Looker Studio dihitung sebagai skill visualisasi yang cocok saat skor lowongan.
+
+## 3. Profil keuangan (anak kos)
+Pemasukan Rp5.729.000 per siklus; uang masuk sekitar tgl 16-18, jadi siklus BUKAN tgl 1.
+`expected_cycle_day = 17`. Siklus dimulai saat pemasukan kiriman dicatat dan agent bertanya
+"Mulai siklus baru hari ini?". Jika sampai tgl 18 belum ada pemasukan: ingatkan "Uang kiriman sudah masuk?".
+Laporan siklus sebelumnya dikirim saat siklus baru dimulai (atau 05.00 tgl 16 jika belum ada pemasukan baru).
+
+Alokasi: Kos 1.550.000 | Makan & Minum 1.500.000 | Tabungan min 1.800.000 (ideal 2.000.000) | Sisa lain 879.000.
+Rincian 879.000 (TEBAKAN, dikalibrasi setelah satu siklus penuh; jangan hanya dari siklus Natal/Tahun Baru):
+Listrik 150.000 | Kebutuhan Harian 220.000 | Transport 130.000 | Pulsa & Internet 100.000 |
+Hiburan & Sosial 80.000 | Kesehatan 40.000 | Karier & Belajar 40.000 | Cadangan 119.000. (Total 879.000)
+
+Jatah harian = anggaran tersisa / sisa hari sampai siklus berikutnya (panjang siklus asli 28-32 hari, BUKAN 30).
+Contoh siklus 17 Des-16 Jan = 31 hari: makan 1.500.000/31 = ~Rp48.400/hari; fleksibel
+(Makan+Kebutuhan Harian+Transport+Pulsa+Hiburan+Kesehatan+Karier = 2.110.000)/31 = ~Rp68.100/hari.
+Listrik dan Cadangan TIDAK masuk jatah harian. Kos dan Tabungan juga tidak (tetap).
+Tabungan disarankan ditransfer di awal siklus lalu dicatat ("nabung 1,8jt"); catat target min dan ideal, laporkan yang tercapai.
+Tagihan Kos Rp1.550.000 tiap tgl 20; pengingat H-3 jatuh di tgl 17 = awal siklus, jadi digabung ke pesan awal siklus.
+Laporan/insight/persentase "habis buat apa?" hanya untuk kategori `kind='variable'` (kos dan tabungan ditampilkan terpisah).
+Peringatan: kategori 80% dan 100%, atau laju lebih cepat dari porsi hari berjalan.
+Kategori awal: Kos & Tempat Tinggal (fixed), Makan & Minum, Tabungan (saving), Kebutuhan Harian,
+Transport, Pulsa & Internet, Hiburan & Sosial, Kesehatan, Karier & Belajar, Cadangan, Listrik.
+
+## 4. Skema database (Postgres). Dasar: skema di PRD v0.3 bagian 11. Perubahan:
+```sql
+-- v0.4
+create table outbound_queue (
+  id bigserial primary key,
+  kind text not null,            -- morning | reminder | digest | weekly | cycle_report
+  body text not null,
+  created_at timestamptz default now(),
+  expires_at timestamptz,        -- lewat ini = dibuang
+  status text default 'pending', -- pending | sent | expired | merged
+  sent_at timestamptz
+);
+create table action_log (        -- undo untuk create/update/delete semua entitas
+  id bigserial primary key,
+  entity text not null,          -- task | transaction | budget
+  entity_id bigint,
+  action text not null,          -- create | update | delete
+  before_json jsonb,
+  after_json jsonb,
+  source_msg_id text,
+  created_at timestamptz default now(),
+  undone_at timestamptz
+);
+create table cycle_budgets (     -- snapshot anggaran per siklus (agar perbandingan siklus lalu valid)
+  cycle_id int references budget_cycles(id),
+  category_id int references categories(id),
+  amount numeric not null,
+  primary key (cycle_id, category_id)
+);
+alter table transactions add column income_kind text;   -- base | extra
+alter table transactions add column extra_alloc text;   -- saving | reserve | spend
+alter table job_listings add column url_normalized text;
+alter table job_listings add column dedup_key text;     -- lower(company|title|location)
+alter table job_listings add column email_date date;    -- pengganti posted_at bila kosong
+alter table tasks add column series_id bigint;          -- 1 instance per kejadian (tugas berulang)
+
+update categories set monthly_budget=220000 where name='Kebutuhan Harian';
+update categories set monthly_budget=130000 where name='Transport';
+update categories set monthly_budget= 80000 where name='Hiburan & Sosial';
+update categories set monthly_budget= 40000 where name='Kesehatan';
+update categories set monthly_budget= 40000 where name='Karier & Belajar';
+update categories set monthly_budget=119000 where name='Cadangan';
+insert into categories (name, monthly_budget, kind) values ('Listrik', 150000, 'variable');
+insert into recurring_bills (name, amount, category_id, day_of_month, remind_days_before)
+  select 'Kos', 1550000, id, 20, 3 from categories where name='Kos & Tempat Tinggal';
+update settings set value='22:00-03:00' where key='quiet_hours';
+
+-- v0.5 (Telegram + serverless)
+-- message_log: PK jadi (channel, msg_id) menggantikan wa_msg_id; msg_id Telegram = update_id
+-- tabel baru:
+create table tick_log (id bigserial primary key, started_at timestamptz default now(), duration_ms int);
+create table error_log (id bigserial primary key, created_at timestamptz default now(),
+  where_ text, message text, detail_json jsonb);
+-- wa_usage TIDAK dipakai lagi.
+```
+Catatan: kolom `settings.key` aman di Postgres. `url unique` di job_listings sebaiknya dedup via
+url_normalized/ID lowongan karena URL email alert penuh parameter tracking.
+Aturan: undo lewat action_log; soft delete transaksi; idempoten per pesan; nominal > Rp5 juta minta konfirmasi tambahan;
+parsing nominal/tanggal divalidasi KODE (bukan LLM) dan selalu ditampilkan ulang untuk konfirmasi.
+
+## 5. Arsitektur final
+- Antarmuka: **Telegram Bot** (bot sudah dibuat via BotFather, username `asisten_pribadi`). Webhook HTTPS ke Vercel.
+- Hosting: **Vercel Hobby** (FastAPI sebagai Python Function; entrypoint `app/main.py` dengan variabel `app`; `requirements.txt`).
+- Database: **Neon Postgres** (Free: 100 CU-jam compute/project/bulan, 1 GB storage/project, scale-to-zero setelah 5 menit, tidak bisa dimatikan). Pakai connection string **pooled** (host ada `-pooler`), SQLAlchemy `NullPool`, driver `psycopg` v3, awalan URL `postgresql+psycopg://`. Region project: AWS US East 2 (Ohio); biarkan region fungsi Vercel bawaan (US East) agar dekat DB.
+- Jadwal: **Vercel Schedules (beta)**. Di Hobby minimum tiap 15 menit dengan jitter tetap 15 menit; mendukung zona waktu IANA. Cron: `*/15 5-21 * * *` timezone `Asia/Jakarta` -> POST `/internal/tick`. Cron lama Hobby (sekali sehari, presisi sejam) JANGAN dipakai.
+- `/internal/tick` idempoten dan berbasis "jatuh tempo": tiap panggilan mengerjakan semua yang sudah jatuh tempo dan belum terkirim (ringkasan pagi, pengingat, antrean jam tenang, proses Gmail, laporan). Jitter atau tick terlewat tidak boleh merusak apa pun. Ringkasan 05.00 tiba sekitar 05.00-05.15; pengingat bisa bergeser sampai ~15 menit.
+- Jam tenang 22.00-03.00: pesan proaktif di jam itu digabung ke ringkasan 05.00; pengingat berflag "penting" boleh menembus.
+- Batasan serverless: tanpa APScheduler, tanpa SQLite, tanpa background task setelah respons (proses sebelum return 200), filesystem hanya /tmp. Log runtime Hobby hanya 1 jam, jadi tabel `error_log` wajib.
+- Keamanan webhook Telegram: header `X-Telegram-Bot-Api-Secret-Token` (1-256 karakter A-Za-z0-9_-) dibandingkan constant-time; whitelist `OWNER_TELEGRAM_ID`; port webhook yang didukung 443/80/88/8443.
+- Telegram: bot tidak bisa memulai percakapan (pengguna harus Start sekali), batas ~1 pesan/detik/chat, ~4096 karakter/pesan, gratis dalam batas wajar. Tidak ada jendela 24 jam. Chat bot BUKAN end-to-end encrypted: jangan kirim nomor rekening, PIN, OTP, atau data sangat sensitif lewat agent atau ke LLM gratis.
+- Perkiraan kuota Neon (ESTIMASI, verifikasi di dashboard): ~68 tick/hari x ~6 menit aktif x 0,25 CU = ~55 CU-jam/bulan + chat; jika mepet 100, ubah ke tiap 30 menit.
+- Vercel Hobby untuk pemakaian pribadi non-komersial. Cek Deployment Protection jika `getWebhookInfo` menampilkan 401.
+- LLM: BELUM diputuskan (Gemini free vs Groq free). Buat antarmuka provider yang bisa diganti; putuskan di awal Sprint 1. Kirim hanya teks yang perlu; cek ToS soal pemakaian data free tier; buang kontak pribadi dari CV (Sprint 5).
+- Prompt injection: email lowongan diproses lewat panggilan LLM ekstraksi TANPA tool tulis.
+
+## 6. Fungsional: perubahan dibanding PRD v0.3
+- F-01: webhook Telegram dengan secret token, whitelist ID Telegram, dedup via update_id.
+- Bagian 6 PRD v0.3 (jendela 24 jam WhatsApp, template, token System User) dihapus. outbound_queue tetap untuk jam tenang dan retry.
+- Pengingat 21.00 tetap sebagai dorongan mencatat (bukan penjaga jendela).
+- Tugas berulang: satu instance per kejadian (series_id).
+- Lowongan: dedup URL ternormalisasi + cadangan company|title|location; tanggal email jika posted_at kosong; filter dengan KODE dulu, LLM menilai yang lolos.
+- Metrik "tugas terlewat turun 50%" butuh baseline: catat 1-2 minggu pertama.
+
+## 7. Riwayat jalur yang SUDAH dicoba (jangan diulang)
+**WhatsApp Cloud API (DITUNDA).** App Meta dan nomor uji coba sudah dibuat. Pengiriman gagal error 131031 "Business Account locked".
+Health Status: Business `LIMITED` (141010: belum lolos verifikasi bisnis; 131000 profil bisnis sudah dilengkapi dan hilang),
+WABA `BLOCKED` (141006: masalah metode pembayaran). WhatsApp Manager menulis "Akun Dibatasi: perlu memverifikasi bisnis".
+Dokumen verifikasi untuk Indonesia (menurut dokumentasi penyedia API): utility bill, TDP, SPPKP, SIUP, NIB, IUMK, rekening koran bisnis;
+nama/alamat di dokumen harus cocok dengan profil bisnis Meta; website harus aktif HTTPS. Belum jelas apakah individu tanpa usaha terdaftar bisa lolos. Tambahan: sejak 1 Okt 2026 balasan bebas WhatsApp
+dalam jendela 24 jam berbayar per pesan setelah jatah 1.000 pesan/bulan/nomor. Adapter WhatsApp hanya kerangka (TODO) bila suatu saat dilanjutkan.
+**GCP e2-micro (DITINGGALKAN).** Trial dibuat (kartu Visa Jago diterima setelah beberapa percobaan), tapi billing meminta prepayment sekali bayar
+minimal IDR 500.000 (menurut dokumen Google dikembalikan jika tidak terpakai saat akun ditutup); mengaktifkan Compute Engine API ditolak
+("No active billing accounts"). Diputuskan tidak membayar. Akun GCP dibiarkan; tidak ada yang berjalan di sana. Jangan membuat billing account baru.
+**Oracle Cloud:** tidak dicoba.
+
+## 8. Status infrastruktur saat ini
+- [x] Bot Telegram dibuat (BotFather) dan sudah menekan Start. Token tersimpan di password manager pengguna (JANGAN ditempel di chat/repo).
+- [x] Neon: project "asisten pribadi" (Free plan), branch `production`, string pooled sudah ada.
+- [ ] Neon: RESET PASSWORD role `neondb_owner` (password lama sempat terlihat di chat). Buat branch `dev` dan ambil string pooled-nya.
+- [x] GitHub: repo privat `assistant-agent` (akun hariyol20). Kode belum ada.
+- [ ] Vercel: belum punya akun (login Google gagal "account not found"). Daftar dengan "Continue with GitHub", paket Hobby, beri akses hanya ke repo assistant-agent.
+- [ ] OWNER_TELEGRAM_ID belum diketahui (didapat lewat mode setup: bot membalas ID pengirim saat variabel kosong).
+- [ ] Kode, deploy, setWebhook, jadwal: belum.
+Rahasia yang sempat terlihat di chat dan harus dianggap bocor/kedaluwarsa: token sementara Meta (kedaluwarsa sendiri), password Neon (reset), NIK (di screenshot GCP).
+
+## 9. Jadwal sprint (tidak berubah)
+Target: Sprint 0 dan 1 selesai sebelum gajian ~17 Des.
+| Sprint | Tanggal | Fokus |
+|---|---|---|
+| 0 | 3-6 Des | Telegram echo + verifikasi secret + dedup + tick + deploy Vercel |
+| 1 | 7-13 Des | Pengeluaran + siklus minimal (kiriman masuk membuka siklus, jatah harian), konfirmasi, undo via action_log |
+| buffer | 14-16 Des | Dipakai sungguhan, perbaiki bug parsing |
+| 2 | 17-23 Des | To-do + query harian/mingguan |
+| 3 | 24-30 Des | Peringatan 80%/100%, tagihan kos, snapshot anggaran |
+| 4 | 31 Des-6 Jan | Jadwal berbasis tick: ringkasan, pengingat, antrean, jam tenang, rekap mingguan, laporan siklus |
+| 5-6 | 7-20 Jan | Profil CV, Gmail (label Lowongan), API lowongan, skor, digest 08.00 |
+
+## 10. PROMPT SPRINT 0 (jalankan di Claude Code)
+```
+Buat layanan FastAPI "assistant-agent" untuk bot Telegram pribadi, untuk
+dideploy ke Vercel (Python runtime, Hobby). Sprint 0: echo + fondasi.
+
+Batasan serverless: tidak ada proses yang hidup terus, filesystem hanya
+/tmp dan hilang, tidak boleh APScheduler, tidak boleh SQLite, tidak boleh
+mengandalkan background task setelah respons dikirim. Semua state di
+Postgres (Neon).
+
+Stack: Python 3.12+, FastAPI, httpx, SQLAlchemy 2.0 + Alembic,
+psycopg[binary] (v3), pydantic-settings, pytest. Gunakan NullPool di
+engine (koneksi lewat pooler Neon). Entrypoint: app/main.py dengan
+variabel `app`. requirements.txt untuk Vercel.
+
+Arsitektur: lapisan pesan terpisah dari logika inti.
+- app/messaging/base.py: MessagingAdapter abstrak:
+  verify_request(headers, raw_body) -> bool,
+  parse_incoming(payload) -> list[IncomingMessage(channel, msg_id,
+  sender_id, text)], send_text(recipient_id, text).
+- app/messaging/telegram.py: implementasi lengkap.
+- app/messaging/whatsapp.py: hanya kerangka TODO (kanal ditunda).
+- Logika inti hanya memakai IncomingMessage dan send_text.
+
+Endpoint:
+1. POST /webhook/telegram
+   - Bandingkan header X-Telegram-Bot-Api-Secret-Token dengan
+     TELEGRAM_WEBHOOK_SECRET (hmac.compare_digest). Salah/hilang = 401.
+   - Proses hanya update message dari chat private yang berisi teks.
+     Tipe lain: balas "belum didukung".
+   - msg_id = update_id. Idempoten lewat tabel message_log (PK:
+     channel+msg_id), INSERT ... ON CONFLICT DO NOTHING; jika sudah ada,
+     langsung 200.
+   - Whitelist: OWNER_TELEGRAM_ID. Pengirim lain diabaikan (200).
+     Mode setup: jika OWNER_TELEGRAM_ID kosong, hanya balas
+     "ID kamu: <sender_id>" dan tidak melakukan hal lain.
+   - Balas "echo: <teks>" via sendMessage. Pecah teks >4096 karakter.
+     Hormati 429 (retry_after) dengan 1 retry singkat.
+   - Proses SEBELUM mengembalikan 200 (jangan background task).
+2. POST /internal/tick: dipanggil Vercel Schedules tiap 15 menit.
+   - Wajib otentikasi header rahasia (TICK_SECRET); baca dokumentasi
+     Vercel Schedules untuk mekanisme otentikasi resmi dan terapkan,
+     jangan menebak.
+   - Sprint 0: hanya mencatat satu baris ke tabel tick_log
+     (waktu mulai, durasi) dan mengembalikan {"ok": true}.
+   - Desain agar nanti semua pekerjaan terjadwal bersifat idempoten dan
+     berbasis "jatuh tempo": tiap tick mengerjakan semua yang sudah jatuh
+     tempo dan belum terkirim, sehingga jitter atau tick terlewat tidak
+     masalah.
+3. GET /health: {"status":"ok"}.
+
+Jadwal: tulis konfigurasi Vercel Schedules (vercel.json) sesuai dokumentasi
+resmi https://vercel.com/docs/schedules/configuration dengan cron
+"*/15 5-21 * * *" timezone Asia/Jakarta, target POST /internal/tick. Jangan
+mengarang sintaks; jika dokumentasi tidak cocok dengan Python/FastAPI,
+beri tahu dan siapkan fallback berupa endpoint yang bisa dipanggil
+pemicu eksternal dengan header TICK_SECRET.
+
+Tabel awal (Alembic, Postgres, waktu timestamptz UTC):
+message_log(channel, msg_id, direction, body, intent, created_at;
+PK channel+msg_id), tick_log(id, started_at, duration_ms),
+error_log(id, created_at, where_, message, detail_json). Semua exception
+di endpoint dicatat ke error_log lalu tetap mengembalikan 200 untuk
+webhook (agar Telegram tidak mengulang tanpa henti) dan 500 untuk tick.
+
+scripts/set_webhook.py: baca .env, setWebhook ke
+PUBLIC_BASE_URL/webhook/telegram dengan secret_token,
+allowed_updates=["message"], drop_pending_updates=true; lalu getWebhookInfo
+dan cetak url, pending_update_count, last_error_message. Opsi --delete.
+Token jangan muncul di argumen perintah atau log.
+
+Env: DATABASE_URL, TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET,
+OWNER_TELEGRAM_ID, TICK_SECRET, PUBLIC_BASE_URL. .env masuk .gitignore.
+Jangan log token atau isi pesan penuh.
+
+Tes pytest wajib: secret benar/salah/hilang, non-whitelist diabaikan,
+update duplikat diproses sekali, mode setup hanya membalas ID, pesan
+>4096 terpecah, tick tanpa secret ditolak. Jalankan tes terhadap branch
+Neon "dev", bukan produksi. README: langkah deploy dan setel env di
+Vercel.
+```
+Rahasia webhook: `python -c "import secrets; print(secrets.token_urlsafe(32))"` (hasilnya hanya berisi karakter yang diizinkan Telegram). Buat juga TICK_SECRET dengan cara yang sama.
+
+Urutan deploy: push ke GitHub -> impor repo di Vercel -> isi env di dashboard Vercel -> `alembic upgrade head` ke DB produksi (sekali, dari laptop) -> jalankan `scripts/set_webhook.py` -> kirim pesan ke bot (mode setup membalas ID) -> isi OWNER_TELEGRAM_ID di Vercel -> deploy ulang.
+Selesai (Definition of Done Sprint 0): (1) "halo" dibalas "echo: halo" <5 detik; (2) secret salah/hilang = 401; (3) akun lain diabaikan; (4) update duplikat diproses sekali; (5) /internal/tick tercatat tiap ~15 menit di riwayat Schedules dan tick_log terisi; (6) data bertahan antar pemanggilan; (7) error_log terisi saat error disengaja.
+
+## 11. Lingkup Sprint 1 (ringkasan; detailnya ditulis setelah Sprint 0 jalan)
+Tool: add_transactions, edit_transaction, undo_last, get_spending_summary, get_budget_status, set_budget. Alur: konfirmasi tiap tindakan + "undo"; satu pertanyaan klarifikasi jika ambigu; satu pesan boleh banyak transaksi; kategorisasi otomatis.
+Siklus minimal: "kiriman masuk 5.729.000" -> tanya "Mulai siklus baru hari ini?" -> buat budget_cycles + snapshot cycle_budgets -> hitung jatah harian dengan panjang siklus asli.
+Tes parsing wajib (fungsi kode): 25rb=25000; 20k=20000; 2,5jt=2500000; 1,8jt=1800000; 5.729.000=5729000; 18.500=18500; 2000=2000; "Rp 15.000"=15000. Tanggal: hari ini, kemarin, tadi (=hari ini), besok, lusa. Pesan contoh: "makan siang 25rb, kopi 18k, parkir 2000"; "yang kopi tadi salah, harusnya 15rb"; "undo"; "sisa jatah harian berapa?"; "bulan ini paling banyak habis buat apa?".
+
+## 12. Yang belum terverifikasi / harus dicek
+- Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
+- Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python
+- Batas Neon Free dan pemakaian CU-jam: https://neon.com/faqs/free-plan-limits-and-quotas
+- Telegram setWebhook dan batas bot: https://core.telegram.org/bots/api#setwebhook , https://core.telegram.org/bots/faq
+- Neon: jika error `channel_binding`, hapus `&channel_binding=require` dari string dan pertahankan `sslmode=require`.
+- ToS data free tier LLM (Gemini/Groq) sebelum mengirim data keuangan/CV.
+- WhatsApp (jika dilanjutkan): https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing
+
+## 13. Pertanyaan terbuka
+1. LLM utama: Gemini free atau Groq free.
+2. Statistika/ML masuk profil CV? (tanya di Sprint 5)
+3. Kalibrasi anggaran 879.000 setelah satu siklus penuh; angka listrik 150.000 masih estimasi.
+4. Gmail: IMAP App Password atau OAuth "In production" (Sprint 5).
+5. Kriteria pengingat "penting" yang boleh menembus jam tenang.
+
+## 14. Preferensi kerja pengguna (untuk CLAUDE.md)
+- Balasan bot dan komunikasi dalam Bahasa Indonesia santai.
+- Pengguna bekerja langkah demi langkah dan mengirim screenshot saat bingung.
+- Satu sprint per sesi; unit test untuk parsing nominal/tanggal; rahasia hanya di env; JANGAN pernah mencetak, mencatat, atau meminta pengguna menempel rahasia (token, password DB, App Secret) di chat.
+- Jika tidak yakin soal harga/kuota/aturan layanan, cek dokumentasi resmi dan nyatakan ketidakpastian.

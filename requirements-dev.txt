@@ -1,0 +1,4 @@
+# Hanya untuk laptop (tes, migrasi). Vercel memasang requirements.txt saja.
+-r requirements.txt
+alembic>=1.14,<2
+pytest>=8,<9

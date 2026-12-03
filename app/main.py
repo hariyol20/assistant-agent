@@ -1,0 +1,131 @@
+"""Entrypoint FastAPI (Vercel mendeteksi app/main.py dengan variabel `app`)."""
+
+import sys
+from pathlib import Path
+
+# Pastikan paket `app` bisa diimpor apa pun cara runtime memuat file ini.
+_ROOT = str(Path(__file__).resolve().parent.parent)
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
+
+import hmac  # noqa: E402
+import json  # noqa: E402
+import logging  # noqa: E402
+import time  # noqa: E402
+from collections.abc import Callable  # noqa: E402
+from datetime import UTC, datetime  # noqa: E402
+
+import httpx  # noqa: E402
+from fastapi import Depends, FastAPI, Header, Request  # noqa: E402
+from fastapi.concurrency import run_in_threadpool  # noqa: E402
+from fastapi.responses import JSONResponse  # noqa: E402
+
+from app.config import Settings, get_settings  # noqa: E402
+from app.core.handler import handle_incoming  # noqa: E402
+from app.core.jobs import run_due_jobs  # noqa: E402
+from app.db import SessionFactory, get_session_factory  # noqa: E402
+from app.errors import log_error, resolve_factory  # noqa: E402
+from app.messaging.base import MessagingAdapter  # noqa: E402
+from app.messaging.telegram import TelegramAdapter  # noqa: E402
+from app.models import TickLog  # noqa: E402
+
+logging.basicConfig(level=logging.INFO)
+# httpx mencatat URL permintaan (berisi token bot) di level INFO: matikan.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+log = logging.getLogger("assistant")
+
+app = FastAPI(title="assistant-agent", docs_url=None, redoc_url=None, openapi_url=None)
+
+_http_client = httpx.Client(timeout=10.0)
+
+
+def get_adapter(settings: Settings = Depends(get_settings)) -> MessagingAdapter:
+    return TelegramAdapter(
+        settings.telegram_bot_token.get_secret_value(),
+        settings.telegram_webhook_secret.get_secret_value(),
+        client=_http_client,
+    )
+
+
+@app.get("/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@app.post("/webhook/telegram")
+async def telegram_webhook(
+    request: Request,
+    settings: Settings = Depends(get_settings),
+    adapter: MessagingAdapter = Depends(get_adapter),
+    factory_provider: Callable[[], SessionFactory] = Depends(get_session_factory),
+) -> JSONResponse:
+    raw_body = await request.body()
+    if not adapter.verify_request(request.headers, raw_body):
+        return JSONResponse({"ok": False}, status_code=401)
+    # Proses SEBELUM membalas 200: serverless tidak menjamin kerja setelah respons.
+    await run_in_threadpool(_process_update, raw_body, settings, adapter, factory_provider)
+    # Selalu 200 agar Telegram tidak mengulang update tanpa henti; error ada di error_log.
+    return JSONResponse({"ok": True})
+
+
+def _process_update(
+    raw_body: bytes,
+    settings: Settings,
+    adapter: MessagingAdapter,
+    factory_provider: Callable[[], SessionFactory],
+) -> None:
+    session_factory: SessionFactory | None = None
+    update_id = None
+    try:
+        payload = json.loads(raw_body)
+        if not isinstance(payload, dict):
+            raise ValueError("payload webhook bukan objek JSON")
+        update_id = payload.get("update_id")
+        session_factory = factory_provider()
+        for msg in adapter.parse_incoming(payload):
+            outcome = handle_incoming(session_factory, adapter, settings, msg)
+            log.info("update %s: %s", msg.msg_id, outcome)
+    except Exception as exc:
+        log_error(
+            session_factory or resolve_factory(factory_provider),
+            settings,
+            "webhook/telegram",
+            exc,
+            {"update_id": update_id},
+        )
+
+
+def _bearer_ok(authorization: str | None, secret: str) -> bool:
+    if not secret or not authorization:
+        return False
+    expected = f"Bearer {secret}"
+    return hmac.compare_digest(authorization.encode("utf-8"), expected.encode("utf-8"))
+
+
+@app.post("/internal/tick")
+def internal_tick(
+    authorization: str | None = Header(default=None),
+    settings: Settings = Depends(get_settings),
+    factory_provider: Callable[[], SessionFactory] = Depends(get_session_factory),
+) -> JSONResponse:
+    # Vercel Schedules (target path) mengirim "Authorization: Bearer <CRON_SECRET>".
+    # Pemicu eksternal cadangan cukup mengirim header yang sama.
+    if not _bearer_ok(authorization, settings.cron_secret.get_secret_value()):
+        return JSONResponse({"ok": False}, status_code=401)
+
+    started_at = datetime.now(UTC)
+    t0 = time.perf_counter()
+    session_factory: SessionFactory | None = None
+    try:
+        session_factory = factory_provider()
+        with session_factory() as session:
+            run_due_jobs(session, started_at)
+            session.add(
+                TickLog(started_at=started_at, duration_ms=int((time.perf_counter() - t0) * 1000))
+            )
+            session.commit()
+        return JSONResponse({"ok": True})
+    except Exception as exc:
+        log_error(session_factory or resolve_factory(factory_provider), settings, "internal/tick", exc)
+        return JSONResponse({"ok": False}, status_code=500)

@@ -1,0 +1,119 @@
+"""Adapter Telegram Bot API.
+
+Token bot ada di URL API (https://api.telegram.org/bot<token>/...), jadi semua
+error httpx diganti TelegramError tanpa URL agar token tidak bocor ke log.
+"""
+
+import hmac
+import re
+import time
+from collections.abc import Callable, Mapping
+from typing import Any
+
+import httpx
+
+from app.messaging.base import IncomingMessage, MessagingAdapter
+
+API_BASE = "https://api.telegram.org"
+MAX_MESSAGE_LEN = 4096
+MAX_RETRY_WAIT_SECONDS = 5.0  # 429 dengan retry_after lebih lama: menyerah, jangan habiskan durasi fungsi
+SECRET_HEADER = "x-telegram-bot-api-secret-token"
+SECRET_TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{1,256}")
+
+
+class TelegramError(Exception):
+    """Kegagalan panggilan Bot API. Pesannya tidak pernah memuat token."""
+
+
+def split_text(text: str, limit: int = MAX_MESSAGE_LEN) -> list[str]:
+    """Pecah teks menjadi potongan <= limit karakter, utamakan memotong di baris baru."""
+    if len(text) <= limit:
+        return [text]
+    chunks: list[str] = []
+    rest = text
+    while len(rest) > limit:
+        cut = rest.rfind("\n", 0, limit + 1)
+        if cut <= 0:
+            chunks.append(rest[:limit])
+            rest = rest[limit:]
+        else:
+            chunks.append(rest[:cut])
+            rest = rest[cut + 1 :]  # buang baris baru di titik potong
+    if rest:
+        chunks.append(rest)
+    return chunks
+
+
+class TelegramAdapter(MessagingAdapter):
+    channel = "telegram"
+
+    def __init__(
+        self,
+        bot_token: str,
+        webhook_secret: str,
+        client: httpx.Client | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self._token = bot_token
+        self._secret = webhook_secret
+        self._client = client or httpx.Client(timeout=10.0)
+        self._sleep = sleep
+
+    def verify_request(self, headers: Mapping[str, str], raw_body: bytes) -> bool:
+        if not self._secret:
+            return False  # gagal tertutup bila rahasia belum disetel
+        received = next((v for k, v in headers.items() if k.lower() == SECRET_HEADER), None)
+        if received is None:
+            return False
+        return hmac.compare_digest(received.encode("utf-8"), self._secret.encode("utf-8"))
+
+    def parse_incoming(self, payload: dict[str, Any]) -> list[IncomingMessage]:
+        update_id = payload.get("update_id")
+        message = payload.get("message")
+        if update_id is None or not isinstance(message, dict):
+            return []
+        chat = message.get("chat") or {}
+        sender = message.get("from") or {}
+        text = message.get("text")
+        return [
+            IncomingMessage(
+                channel=self.channel,
+                msg_id=str(update_id),
+                sender_id=str(sender.get("id", "")),
+                text=text if isinstance(text, str) else None,
+                chat_id=str(chat.get("id", "")),
+                is_private=chat.get("type") == "private",
+            )
+        ]
+
+    def call(self, method: str, params: dict[str, Any]) -> Any:
+        """Panggil Bot API. Hormati 429 (retry_after) dengan satu kali coba ulang singkat."""
+        if not self._token:
+            raise TelegramError("TELEGRAM_BOT_TOKEN belum diisi")
+        url = f"{API_BASE}/bot{self._token}/{method}"
+        for attempt in range(2):
+            try:
+                response = self._client.post(url, json=params)
+            except httpx.HTTPError as exc:
+                raise TelegramError(f"{method}: {type(exc).__name__}") from None
+            try:
+                data = response.json()
+            except ValueError:
+                data = {}
+            if response.status_code == 429 and attempt == 0:
+                wait = float((data.get("parameters") or {}).get("retry_after", 1))
+                if wait <= MAX_RETRY_WAIT_SECONDS:
+                    self._sleep(wait)
+                    continue
+            if not data.get("ok"):
+                description = str(data.get("description", ""))[:200]
+                raise TelegramError(f"{method}: HTTP {response.status_code} {description}".strip())
+            return data.get("result")
+        raise TelegramError(f"{method}: gagal setelah coba ulang")  # pragma: no cover
+
+    def send_text(self, recipient_id: str, text: str) -> list[str]:
+        sent: list[str] = []
+        for chunk in split_text(text):
+            result = self.call("sendMessage", {"chat_id": recipient_id, "text": chunk})
+            sent.append(str((result or {}).get("message_id", "")))
+        return sent

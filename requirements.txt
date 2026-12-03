@@ -1,0 +1,6 @@
+# Versi dikunci sesuai yang lulus pytest (3 Des 2026).
+fastapi==0.165.0
+httpx==0.29.0
+SQLAlchemy==2.0.58
+psycopg[binary]==3.3.9
+pydantic-settings==2.16.3

@@ -1,0 +1,165 @@
+# assistant-agent
+
+Bot Telegram asisten pribadi (FastAPI di Vercel Hobby + Neon Postgres).
+Status: **Sprint 0** (echo + fondasi). Konteks lengkap: [docs/HANDOFF.md](docs/HANDOFF.md).
+
+## Struktur
+
+```
+app/main.py              entrypoint Vercel (variabel `app`): /health, /webhook/telegram, /internal/tick
+app/config.py            env / .env (rahasia = SecretStr)
+app/db.py                engine NullPool lewat pooler Neon, insert_ignore (ON CONFLICT DO NOTHING)
+app/models.py            message_log, tick_log, error_log
+app/errors.py            log_error -> tabel error_log (rahasia disensor)
+app/messaging/           adapter kanal: base (abstrak), telegram (lengkap), whatsapp (kerangka TODO)
+app/core/handler.py      logika inti pesan (Sprint 0: echo)
+app/core/jobs.py         job terjadwal berbasis "jatuh tempo" (Sprint 0: kosong)
+alembic/                 migrasi skema
+scripts/set_webhook.py   setWebhook / deleteWebhook + getWebhookInfo
+vercel.json              Vercel Schedules: */15 5-21 * * * Asia/Jakarta -> POST /internal/tick
+```
+
+## Perbedaan dari prompt Sprint 0
+
+- `TICK_SECRET` diganti **`CRON_SECRET`**. Dokumentasi Vercel Schedules (halaman *handle-runs*)
+  menyebut Vercel mengirim `Authorization: Bearer <CRON_SECRET>` ke target path, dan nama
+  variabelnya harus `CRON_SECRET`. Endpoint `/internal/tick` memeriksa header itu.
+  Pemicu eksternal cadangan cukup mengirim header yang sama.
+- Ada env tambahan `TEST_DATABASE_URL` (branch Neon `dev`) untuk pytest dan migrasi dev.
+  Tes tidak pernah menyentuh `DATABASE_URL` (produksi).
+
+## Langkah deploy (sekali)
+
+Kerjakan berurutan. **Jangan pernah menempel token/password ke chat.** Isi langsung ke `.env`
+atau ke dashboard Vercel.
+
+### 0. Pasang Git
+
+```powershell
+winget install --id Git.Git -e
+```
+Tutup lalu buka lagi terminal, kemudian cek `git --version`.
+
+### 1. Neon
+
+1. Dashboard Neon -> project "asisten pribadi" -> **Roles** -> `neondb_owner` -> **Reset password**
+   (password lama sempat terlihat di chat).
+2. **Branches** -> buat branch `dev` dari `production`.
+3. Tombol **Connect** -> centang **Connection pooling** -> salin string untuk branch `production`
+   dan branch `dev`.
+
+### 2. File `.env`
+
+```powershell
+Copy-Item .env.example .env
+```
+```powershell
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+Jalankan perintah kedua dua kali: hasil pertama untuk `TELEGRAM_WEBHOOK_SECRET`, hasil kedua
+untuk `CRON_SECRET`. Buka `.env` di editor, lalu isi `DATABASE_URL` (production, pooled),
+`TEST_DATABASE_URL` (dev, pooled), `TELEGRAM_BOT_TOKEN`, dan kedua rahasia tadi.
+Biarkan `OWNER_TELEGRAM_ID` dan `PUBLIC_BASE_URL` kosong dulu.
+
+Kalau koneksi gagal dengan pesan soal `channel_binding`, hapus `&channel_binding=require` dari
+string. Pertahankan `sslmode=require`.
+
+### 3. Tes lokal
+
+```powershell
+python -m venv .venv
+```
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+```
+```powershell
+.\.venv\Scripts\python.exe -m alembic -x target=dev upgrade head
+```
+```powershell
+.\.venv\Scripts\python.exe -m pytest
+```
+Baris `[tes] database: postgres-dev` berarti tes berjalan di branch dev. Kalau tertulis
+`sqlite-fallback`, berarti `TEST_DATABASE_URL` belum terisi.
+
+### 4. Migrasi produksi (sekali)
+
+```powershell
+.\.venv\Scripts\python.exe -m alembic upgrade head
+```
+
+### 5. Push ke GitHub (repo privat `assistant-agent`)
+
+```powershell
+git init -b main
+```
+```powershell
+git add .
+```
+```powershell
+git status
+```
+Pastikan `.env` **tidak** ada di daftar file yang akan di-commit, lalu:
+```powershell
+git commit -m "Sprint 0: echo bot, webhook, tick, fondasi"
+```
+```powershell
+git remote add origin https://github.com/hariyol20/assistant-agent.git
+```
+```powershell
+git push -u origin main
+```
+Saat push pertama, Git akan membuka browser untuk login GitHub.
+
+### 6. Vercel
+
+1. Daftar di vercel.com -> **Continue with GitHub** -> paket **Hobby**. Beri akses hanya ke repo
+   `assistant-agent`.
+2. **Add New -> Project** -> impor `assistant-agent`. Framework akan terdeteksi otomatis (FastAPI).
+3. Sebelum deploy, buka **Environment Variables** dan isi: `DATABASE_URL`, `TELEGRAM_BOT_TOKEN`,
+   `TELEGRAM_WEBHOOK_SECRET`, `CRON_SECRET`. Jangan isi `TEST_DATABASE_URL`.
+   `OWNER_TELEGRAM_ID` dibiarkan kosong.
+4. Deploy. Setelah selesai, buka `https://<domain>.vercel.app/health`. Hasilnya harus `{"status":"ok"}`.
+5. Isi `PUBLIC_BASE_URL=https://<domain>.vercel.app` di `.env` lokal. Di Vercel juga boleh diisi.
+
+### 7. Pasang webhook
+
+```powershell
+.\.venv\Scripts\python.exe scripts\set_webhook.py
+```
+Hasil yang benar: `url` terisi, `last_error_message` berisi `-`. Kalau muncul 401, cek
+**Settings -> Deployment Protection** di Vercel.
+
+### 8. Ambil OWNER_TELEGRAM_ID
+
+1. Kirim pesan apa saja ke bot. Bot akan membalas `ID kamu: 123...`.
+2. Vercel -> Environment Variables -> isi `OWNER_TELEGRAM_ID` dengan angka itu.
+3. **Deployments -> Redeploy**. Env baru hanya berlaku setelah redeploy.
+4. Kirim `halo`. Bot harus membalas `echo: halo`.
+
+### 9. Jadwal
+
+Dashboard Vercel -> project -> tab Schedules (beta). Jadwal `tick` harus muncul. Di Hobby,
+jitter selalu 15 menit, jadi tick bisa datang hingga ~15 menit setelah jadwalnya.
+`CRON_SECRET` dibaca saat deployment menjadi current, jadi setiap kali mengganti nilainya
+harus redeploy.
+
+Cadangan kalau Schedules bermasalah: pakai pemicu eksternal yang mengirim
+`POST https://<domain>/internal/tick` dengan header `Authorization: Bearer <CRON_SECRET>`.
+
+## Cek Definition of Done Sprint 0
+
+Jalankan di SQL Editor Neon (branch production):
+
+```sql
+select started_at at time zone 'Asia/Jakarta' as wib, duration_ms from tick_log order by id desc limit 10;
+select channel, msg_id, direction, intent, created_at from message_log order by created_at desc limit 10;
+select created_at, where_, message from error_log order by id desc limit 10;
+```
+
+- [ ] `halo` dibalas `echo: halo` dalam <5 detik
+- [ ] Secret salah atau hilang -> 401 (diuji pytest)
+- [ ] Akun lain diabaikan (minta teman mengirim pesan, atau lihat hasil pytest)
+- [ ] Update duplikat diproses sekali (pytest; di produksi lihat PK message_log)
+- [ ] `tick_log` bertambah tiap ~15 menit antara 05.00-21.45 WIB, dan riwayat Schedules terisi
+- [ ] Data bertahan antar pemanggilan (baris lama tetap ada)
+- [ ] `error_log` terisi saat error disengaja (pytest; atau kirim POST tick dengan job yang sengaja gagal di dev)
