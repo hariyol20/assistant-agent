@@ -63,6 +63,10 @@ HELP = (
 NOTHING_PENDING = "Nggak ada yang lagi nunggu jawaban kok. Mau catat apa?"
 
 CATEGORY_NAMES = [c[0] for c in DEFAULT_CATEGORIES]
+# Parameter OPSIONAL tidak memakai "enum": Groq menolak seluruh panggilan (400 tool_use_failed)
+# bila model mengisi "" yang tidak ada di enum. Pilihan cukup di deskripsi; kode memvalidasi.
+_CATEGORY_HINT = "Salah satu: " + "; ".join(CATEGORY_NAMES) + ". Hilangkan bila tidak perlu."
+_OPTIONAL_CATEGORY = {"type": "string", "description": _CATEGORY_HINT}
 
 # --- Prompt & skema tool ----------------------------------------------------------
 
@@ -89,10 +93,10 @@ _ITEM_SCHEMA = {
     "properties": {
         "description": {"type": "string", "description": "Nama singkat, mis. 'Makan siang'"},
         "amount_text": {"type": "string", "description": "Nominal persis seperti ditulis pengguna"},
-        "category": {"type": "string", "enum": CATEGORY_NAMES},
-        "date_text": {"type": "string", "description": "Ungkapan tanggal persis dari pesan, kosong jika tidak ada"},
+        "category": _OPTIONAL_CATEGORY,
+        "date_text": {"type": "string", "description": "Ungkapan tanggal persis dari pesan; hilangkan bila tidak ada"},
         "type": {"type": "string", "enum": ["expense", "income"]},
-        "income_kind": {"type": "string", "enum": ["base", "extra"]},
+        "income_kind": {"type": "string", "description": "Untuk income: base (kiriman) atau extra"},
     },
     "required": ["description", "amount_text", "type"],
 }
@@ -110,7 +114,7 @@ TOOLS = [
         {"type": "object", "properties": {
             "target": {"type": "string", "description": "Kata kunci transaksi ('kopi') atau 'terakhir'"},
             "new_amount_text": {"type": "string", "description": "Nominal baru persis seperti ditulis pengguna"},
-            "new_category": {"type": "string", "enum": CATEGORY_NAMES},
+            "new_category": _OPTIONAL_CATEGORY,
             "new_description": {"type": "string"},
             "new_date_text": {"type": "string"},
             "delete": {"type": "boolean"},
@@ -122,13 +126,13 @@ TOOLS = [
         "Rekap pengeluaran per kategori atau 5 pengeluaran terbesar.",
         {"type": "object", "properties": {
             "period": {"type": "string", "enum": PERIODS},
-            "group_by": {"type": "string", "enum": ["category", "top_items"]},
+            "group_by": {"type": "string", "description": "category (bawaan) atau top_items"},
         }, "required": ["period"]},
     ),
     ToolSpec(
         "get_budget_status",
         "Status anggaran siklus berjalan: sisa, jatah harian, per kategori.",
-        {"type": "object", "properties": {"category": {"type": "string", "enum": CATEGORY_NAMES}}},
+        {"type": "object", "properties": {"category": _OPTIONAL_CATEGORY}},
     ),
     ToolSpec(
         "set_budget",

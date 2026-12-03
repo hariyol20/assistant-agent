@@ -90,3 +90,19 @@ def test_build_llm_tanpa_key_none():
 def test_api_key_ikut_disensor():
     s = Settings(_env_file=None, groq_api_key=KEY)
     assert KEY in s.secret_values()
+
+
+def test_parameter_opsional_tanpa_enum():
+    """Groq menolak panggilan (400 tool_use_failed) bila model mengisi "" di luar enum."""
+    from app.core.agent import TOOLS as AGENT_TOOLS
+
+    def walk(schema, required=True, path=""):
+        if "enum" in schema:
+            assert required, f"enum di parameter opsional: {path}"
+        for name, sub in (schema.get("properties") or {}).items():
+            walk(sub, name in (schema.get("required") or []), f"{path}.{name}")
+        if "items" in schema:
+            walk(schema["items"], required, path + "[]")
+
+    for tool in AGENT_TOOLS:
+        walk(tool.parameters, True, tool.name)

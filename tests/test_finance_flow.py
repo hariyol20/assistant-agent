@@ -297,3 +297,8 @@ def test_llm_gagal_pakai_pola_kode_dan_catat_error(talk_llm, fake_llm, session_f
     with session_factory() as s:
         [err] = s.scalars(select(ErrorLog)).all()
     assert err.where_ == "llm" and "429" in err.message
+
+
+def test_llm_kategori_kosong_dianggap_semua(talk_llm, fake_llm):
+    fake_llm.push_calls(("get_budget_status", {"category": ""}))
+    assert "Belum ada siklus berjalan" in talk_llm("sisa jatah harian berapa?")
