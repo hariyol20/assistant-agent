@@ -526,7 +526,8 @@ def execute(ctx: Ctx, call: ToolCall, message: str) -> str:
     if call.name == "edit_transaction":
         target = str(a.get("target") or "")
         if find_transaction(ctx.session, target, today) is None and target.strip() and \
-                find_task_candidates(ctx.session, target, today, ("open",)):
+                find_task_candidates(ctx.session, target, today,
+                                     ("open", "done") if a.get("delete") is True else ("open",)):
             # "hapus yang meeting": bukan transaksi, tapi ada tugasnya
             if a.get("delete") is True:
                 return update_task(ctx, target, "delete", all_series=_mentions_all(message))

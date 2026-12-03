@@ -335,6 +335,8 @@ def update_task(
     else:
         statuses = ("done",) if action == "reopen" else ("open",)
         found = _pick(find_task_candidates(s, target, today, statuses), today)
+        if found is None and action == "delete":  # tugas yang sudah selesai juga boleh dihapus
+            found = _pick(find_task_candidates(s, target, today, ("done",)), today)
     if found is None:
         return f'Hmm, nggak nemu tugas "{target.strip()}". Coba sebut judulnya, atau cek "tugas yang belum selesai".'
     if isinstance(found, list):

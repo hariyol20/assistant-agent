@@ -308,3 +308,21 @@ def test_selesai_sisa_hari_ini_hanya_untuk_tugas_hari_ini(talk):
     assert "Selesai: Rapat" in reply and "hari ini" not in reply
     assert "Sisa hari ini: 1 tugas." in talk("meeting udah selesai")
     assert "Tugas hari ini beres semua" in talk("belanja udah selesai")
+
+
+def test_hapus_tugas_yang_sudah_selesai(talk, session_factory):
+    talk("besok jam 9 tes bot")
+    talk("tes bot udah selesai")
+    assert "Dihapus: Tes bot" in talk("hapus tugas tes bot")
+    assert tasks(session_factory) == []
+    talk("undo")
+    assert [t.status for t in tasks(session_factory)] == ["done"]
+    assert "Dihapus: Tes bot" in talk("hapus yang tes bot")  # jalur hapus transaksi -> tugas
+
+
+def test_hapus_utamakan_tugas_yang_belum_selesai(talk, session_factory):
+    talk("jam 3 sore meeting")
+    talk("meeting udah selesai")
+    talk("besok jam 10 meeting")
+    talk("hapus tugas meeting")
+    assert [(t.due_date, t.status) for t in tasks(session_factory)] == [(date(2026, 12, 17), "done")]
