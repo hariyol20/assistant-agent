@@ -79,6 +79,7 @@ HELP = (
     '• koreksi: "yang kopi tadi salah, harusnya 15rb" atau "undo"\n'
     '• cek: "sisa jatah harian berapa?", "bulan ini paling banyak habis buat apa?"\n'
     '• anggaran/siklus: "anggaran transport jadi 150rb", "kiriman masuk 5.729.000"\n'
+    '• tagihan kos: "bayar kos 1.550.000" (otomatis lunas), "kos udah dibayar belum?"\n'
     "Lowongan kerja menyusul di sprint berikutnya."
 )
 NOTHING_PENDING = "Nggak ada yang lagi nunggu jawaban kok. Mau catat apa?"
@@ -116,6 +117,7 @@ Keuangan:
 - date_text: salin ungkapan tanggal persis ("kemarin", "tadi", "tgl 5"); kosongkan jika tidak ada.
 - Satu pesan bisa berisi banyak transaksi: masukkan semuanya ke SATU panggilan add_transactions.
 - Kategori pilih dari daftar. Nabung = Tabungan. Token listrik = Listrik. Bayar kos = Kos & Tempat Tinggal.
+- "kos udah dibayar belum?"/"tagihan kos kapan?" = get_budget_status category Kos & Tempat Tinggal.
 - "kiriman"/"uang bulanan" = type income, income_kind base. Pemasukan lain (fee, bonus, hadiah uang) = income_kind extra.
 - Pertanyaan "bulan ini"/"siklus ini" = period this_cycle.
 - Koreksi ("yang kopi tadi salah, harusnya 15rb") = edit_transaction, target = kata kunci ("kopi").
@@ -204,7 +206,7 @@ TOOLS = [
     ),
     ToolSpec(
         "get_budget_status",
-        "Status anggaran siklus berjalan: sisa, jatah harian, per kategori.",
+        "Status anggaran siklus berjalan: sisa, jatah harian, per kategori, status tagihan kos.",
         {"type": "object", "properties": {"category": _OPTIONAL_CATEGORY}},
     ),
     ToolSpec(
@@ -236,6 +238,9 @@ _EDIT_RE = re.compile(
 _STATUS_RE = re.compile(
     r"jatah|sisa\s+(?:uang|anggaran|budget|duit|saldo)|status\s+(?:anggaran|budget|keuangan)|"
     r"(?:anggaran|budget)(?:ku)?\s+(?:gimana|berapa|aman)|masih aman", re.I)
+_BILL_Q_RE = re.compile(r"(?<!\w)(?:kos|kost|kosan|tagihan)(?!\w)", re.I)
+_BILL_ASK_RE = re.compile(r"\?|(?<!\w)(?:udah|udh|sudah|dah|belum|blm|lunas|kapan|status|cek)(?!\w)", re.I)
+_REMIND_RE = re.compile(r"(?<!\w)(?:ingetin|ingatin|ingatkan|remind(?:er)?)(?!\w)", re.I)
 _SUMMARY_RE = re.compile(
     r"habis\s+(?:buat|untuk|di)\s+apa|abis\s+(?:buat|untuk|di)\s+apa|paling\s+banyak|pengeluaran|rekap|"
     r"ringkasan|total\s+belanja|(?:keluar|habis|abis)\s+berapa|terbesar|paling\s+mahal", re.I)
@@ -295,6 +300,9 @@ def rule_route(text: str, today: date) -> list[ToolCall] | None:
     if not amounts:
         if _STATUS_RE.search(t):
             return [ToolCall("get_budget_status", {})]
+        if _BILL_Q_RE.search(t) and _BILL_ASK_RE.search(text) and not _REMIND_RE.search(t):
+            # "kos udah dibayar belum?", "tagihan kos kapan?"
+            return [ToolCall("get_budget_status", {"category": "Kos & Tempat Tinggal"})]
         if _SUMMARY_RE.search(t):
             group = "top_items" if re.search(r"terbesar|paling mahal", t) else "category"
             return [ToolCall("get_spending_summary", {"period": _period_from_text(t), "group_by": group})]

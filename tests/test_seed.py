@@ -1,12 +1,12 @@
 import importlib.util
 
 from app.config import PROJECT_ROOT
-from app.finance.seed import DEFAULT_CATEGORIES, DEFAULT_SETTINGS
+from app.finance.seed import DEFAULT_BILLS, DEFAULT_CATEGORIES, DEFAULT_SETTINGS
 
 
-def _migration():
-    path = PROJECT_ROOT / "alembic" / "versions" / "0002_sprint1_finance.py"
-    spec = importlib.util.spec_from_file_location("m0002", path)
+def _migration(name: str = "0002_sprint1_finance"):
+    path = PROJECT_ROOT / "alembic" / "versions" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -16,6 +16,8 @@ def test_migrasi_dan_seed_sama():
     m = _migration()
     assert m.CATEGORIES == DEFAULT_CATEGORIES
     assert m.SETTINGS == DEFAULT_SETTINGS
+    assert _migration("0004_sprint3_bills_alerts").BILLS == DEFAULT_BILLS
+    assert {c for _, _, c, _, _ in DEFAULT_BILLS} <= {n for n, *_ in DEFAULT_CATEGORIES}
 
 
 def test_angka_handoff():

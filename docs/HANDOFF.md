@@ -1,4 +1,4 @@
-# HANDOFF: Asisten Pribadi AI (Telegram) — status per 3 Des 2026, 12:40 WIB
+# HANDOFF: Asisten Pribadi AI (Telegram) — status per 3 Des 2026 (Sprint 3)
 
 Aturan prioritas: dokumen ini > perubahan v0.4 (di sini) > PRD v0.3 (docs/PRD-v0.3.md).
 Bagian PRD v0.3 yang tidak disebut di sini tetap berlaku (fungsional F/T/K/J, tool agent,
@@ -286,6 +286,28 @@ Tes parsing wajib (fungsi kode): 25rb=25000; 20k=20000; 2,5jt=2500000; 1,8jt=180
 - gpt-oss-20b kadang menulis JSON argumen rusak (400 `tool_use_failed`, terlihat 1 dari 3 percobaan pada
   contoh dua tugas): provider mencoba ulang SEKALI; gagal lagi -> pola kode. Model juga kadang menaruh
   "tiap Senin" di date_text dan menulis time_text "2" (tanpa "jam"); keduanya ditangani kode + ada tesnya.
+
+## 11c. Sprint 3: peringatan anggaran, tagihan kos, snapshot (dikerjakan 3 Des 2026)
+- Migrasi `0004_sprint3`: `recurring_bills` (PRD bagian 11; seed Kos Rp1.550.000 tgl 20, H-3),
+  `bill_payments` (transaksi -> kejadian tagihan `due_date`; unik per transaksi), `budget_alerts`
+  (PK cycle_id+category_id+level; level `pace` | `80` | `100`). Kode: `app/finance/alerts.py`, `app/finance/bills.py`.
+- Peringatan (setelah catat/koreksi pengeluaran, hanya siklus berjalan, hanya `kind='variable'` dengan anggaran > 0,
+  angka dari snapshot `cycle_budgets`): 100% (🚨, atau ℹ️ bila pas 100% di kategori non-jatah-harian seperti
+  Listrik/Cadangan), 80% (⚠️ + sisa per hari), laju (📈) bila terpakai >= 50% DAN >= porsi hari berjalan + 20 poin;
+  laju hanya untuk kategori jatah harian. Tiap level sekali per siklus per kategori; satu pesan menampilkan level
+  tertinggi saja (level di bawahnya ikut disimpan). Status dicatat di action_log: undo transaksi pemicu menghapus
+  statusnya, jadi peringatan boleh muncul lagi.
+- Tagihan: pengeluaran di kategori tagihan (Kos & Tempat Tinggal) ditautkan ke kejadian paling awal yang belum lunas
+  dan jatuh temponya >= tanggal transaksi - 15 hari (bayar telat tetap untuk bulan itu). Lunas = jumlah transaksi
+  hidup tertaut >= nominal (bisa dicicil). Hapus/undo transaksi otomatis membatalkan lunas.
+  Pesan awal siklus memuat status kos (pengingat H-3 digabung karena tgl 17 = awal siklus). `get_budget_status`
+  menampilkan status tagihan; "kos udah dibayar belum?" -> get_budget_status kategori Kos (pola kode + prompt).
+  Transaksi kos yang dicatat SEBELUM migrasi 0004 tidak tertaut (dianggap belum dibayar).
+- Snapshot: status siklus berjalan sudah memakai `cycle_budgets` sejak Sprint 1. Rekap `last_cycle` kini
+  membandingkan tiap kategori dengan anggaran snapshot siklus itu + capaian tabungan vs target siklus itu
+  (`_last_cycle_report`, `cycle_snapshot`). Bisa dipakai ulang untuk laporan siklus otomatis (Sprint 4).
+- Sprint 4 harus: pengingat tagihan terjadwal lewat tick (H-3 bila tidak bertepatan awal siklus, dan "tagihan 3 hari
+  ke depan" di ringkasan 05.00) memakai `app/finance/bills.py` (`bill_state`, `bill_lines`).
 
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits

@@ -42,6 +42,9 @@ EXAMPLES = [
     ("yang meeting udah selesai", "update_task"),
     ("pindahin meeting ke Jumat jam 2", "update_task"),
     ("hapus tugas meeting", "update_task"),
+    # Sprint 3: tagihan kos & peringatan anggaran
+    ("bayar kos 1.550.000", "add_transactions"),
+    ("kos udah dibayar belum?", "get_budget_status"),
 ]
 
 

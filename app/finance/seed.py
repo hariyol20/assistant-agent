@@ -31,9 +31,18 @@ DEFAULT_SETTINGS: dict[str, str] = {
 }
 
 
+# Tagihan rutin (HANDOFF bagian 3): (nama, nominal, kategori, tanggal jatuh tempo, pengingat H-).
+# Migrasi 0004 memuat salinan literalnya.
+DEFAULT_BILLS: list[tuple[str, int, str, int, int]] = [
+    ("Kos", 1_550_000, "Kos & Tempat Tinggal", 20, 3),
+]
+
+
 def seed_defaults(session: Session) -> None:
-    """Isi kategori dan settings bawaan (dipakai tes; produksi lewat migrasi)."""
-    from app.models import Category, Setting
+    """Isi kategori, settings, dan tagihan rutin bawaan (dipakai tes; produksi lewat migrasi)."""
+    from sqlalchemy import select
+
+    from app.models import Category, RecurringBill, Setting
 
     session.execute(
         insert(Category),
@@ -43,3 +52,11 @@ def seed_defaults(session: Session) -> None:
         ],
     )
     session.execute(insert(Setting), [{"key": k, "value": v} for k, v in DEFAULT_SETTINGS.items()])
+    cat_ids = dict(session.execute(select(Category.name, Category.id)).tuples().all())
+    session.execute(
+        insert(RecurringBill),
+        [
+            {"name": n, "amount": a, "category_id": cat_ids.get(c), "day_of_month": d, "remind_days_before": r}
+            for n, a, c, d, r in DEFAULT_BILLS
+        ],
+    )

@@ -158,6 +158,54 @@ class ActionLog(Base):
     undone_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+# --- Sprint 3: tagihan rutin & peringatan anggaran ------------------------------
+
+
+class RecurringBill(Base):
+    """Tagihan rutin bulanan (Kos tiap tgl 20). PRD v0.3 bagian 11."""
+
+    __tablename__ = "recurring_bills"
+    __table_args__ = (CheckConstraint("day_of_month between 1 and 31", name="recurring_bills_day_valid"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    category_id: Mapped[int | None] = mapped_column(ForeignKey("categories.id"))
+    day_of_month: Mapped[int] = mapped_column(Integer, nullable=False)
+    remind_days_before: Mapped[int] = mapped_column(Integer, nullable=False, server_default="3")
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=true())
+
+
+class BillPayment(Base):
+    """Transaksi yang membayar satu kejadian tagihan (due_date). Lunas = jumlah transaksi hidup
+    >= nominal tagihan."""
+
+    __tablename__ = "bill_payments"
+
+    id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
+    bill_id: Mapped[int] = mapped_column(ForeignKey("recurring_bills.id"), nullable=False)
+    due_date: Mapped[date] = mapped_column(Date, nullable=False)
+    transaction_id: Mapped[int] = mapped_column(ForeignKey("transactions.id"), unique=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class BudgetAlert(Base):
+    """Peringatan anggaran yang sudah dikirim (sekali per siklus per kategori per level)."""
+
+    __tablename__ = "budget_alerts"
+    __table_args__ = (CheckConstraint("level in ('pace', '80', '100')", name="budget_alerts_level_valid"),)
+
+    cycle_id: Mapped[int] = mapped_column(ForeignKey("budget_cycles.id"), primary_key=True)
+    category_id: Mapped[int] = mapped_column(ForeignKey("categories.id"), primary_key=True)
+    level: Mapped[str] = mapped_column(Text, primary_key=True)  # pace | 80 | 100
+    source_msg_id: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 # --- Sprint 2: to-do & jadwal (PRD v0.3 bagian 11 + series_id v0.4) -------------
 
 

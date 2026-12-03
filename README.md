@@ -1,7 +1,7 @@
 # assistant-agent
 
 Bot Telegram asisten pribadi (FastAPI di Vercel Hobby + Neon Postgres).
-Status: **Sprint 2** (to-do & jadwal). Sprint 0 (fondasi) dan Sprint 1 (keuangan, LLM Groq) selesai 3 Des 2026. Konteks lengkap: [docs/HANDOFF.md](docs/HANDOFF.md).
+Status: **Sprint 3** (peringatan anggaran, tagihan kos, snapshot anggaran). Sprint 0-2 (fondasi, keuangan + LLM Groq, to-do) selesai 3 Des 2026. Konteks lengkap: [docs/HANDOFF.md](docs/HANDOFF.md).
 
 ## Struktur
 
@@ -19,7 +19,9 @@ app/core/agent.py        agent to-do + keuangan: pertanyaan tertunda -> undo -> 
 app/finance/parsing.py   parser nominal/tanggal/item + tebak kategori (KODE, ada unit test)
 app/finance/cycle.py     panjang siklus asli dan jatah harian (fungsi murni)
 app/finance/service.py   tool: catat, edit/hapus (soft delete), undo via action_log, rekap, status, anggaran
-app/finance/seed.py      kategori dan settings awal (sama dengan migrasi 0002)
+app/finance/seed.py      kategori, settings (sama dengan migrasi 0002) dan tagihan Kos (migrasi 0004)
+app/finance/alerts.py    peringatan anggaran 80%/100%/laju, sekali per siklus per kategori (budget_alerts)
+app/finance/bills.py     tagihan rutin: bayar kos -> lunas (bill_payments), status & pengingat awal siklus
 app/when.py              parser tanggal/jam bersama ("besok sore", "Senin depan", "jam 3 sore"; ada unit test)
 app/tasks/parsing.py     pemecah pesan to-do, pola query/ubah tugas (KODE)
 app/tasks/service.py     tool: tambah (termasuk berulang), daftar, selesai/ubah jadwal/hapus, T-07, undo
@@ -190,6 +192,15 @@ Contoh untuk dicoba di Telegram: `besok jam 10 meeting sama klien, jam 3 sore ba
 `hari ini ngapain aja?` · `minggu ini ada apa?` · `pindahin meeting ke Jumat jam 2` ·
 `yang meeting udah selesai` · `hapus tugas meeting` · `undo` · `tiap Senin jam 6 olahraga` ·
 `tugas yang belum selesai apa aja?`
+
+## Sprint 3: peringatan anggaran & tagihan kos
+
+Migrasi produksi: `.\.venv\Scripts\python.exe -m alembic upgrade head` (revisi `0004_sprint3`) SEBELUM push.
+Detail keputusan: docs/HANDOFF.md bagian 11c.
+
+Contoh untuk dicoba di Telegram: `kos udah dibayar belum?` · `bayar kos 1.550.000` (balasan: lunas ✅) ·
+`kos udah dibayar belum?` · `undo` · `ojol 110rb` (bila siklus berjalan: peringatan Transport 85%) · `undo` ·
+`siklus lalu habis buat apa?` (setelah ada siklus yang selesai).
 
 ## Cek Definition of Done Sprint 0
 

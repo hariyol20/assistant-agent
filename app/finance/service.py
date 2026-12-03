@@ -26,7 +26,16 @@ from app.finance.parsing import (
     parse_amount,
     yes_no,
 )
-from app.models import ActionLog, BudgetCycle, Category, CycleBudget, Setting, Transaction
+from app.models import (
+    ActionLog,
+    BillPayment,
+    BudgetAlert,
+    BudgetCycle,
+    Category,
+    CycleBudget,
+    Setting,
+    Transaction,
+)
 
 PENDING_KEY = "pending"
 PENDING_TTL = timedelta(minutes=30)
@@ -224,6 +233,7 @@ def commit_transactions(ctx: Ctx, drafts: list[Draft], start_cycle: bool = False
     s = ctx.session
     cats = {c.name: c for c in all_categories(s)}
     extra_ids: list[int] = []
+    created: list[Transaction] = []
     for d in drafts:
         cat = (cats.get(d.category or "") or cats.get(DEFAULT_CATEGORY)) if d.type == "expense" else None
         if cat is not None:
@@ -235,6 +245,7 @@ def commit_transactions(ctx: Ctx, drafts: list[Draft], start_cycle: bool = False
         )
         s.add(tx)
         s.flush()
+        created.append(tx)
         log_action(ctx, "transaction", tx.id, "create", None, tx_snapshot(tx))
         if d.type == "income" and d.income_kind == "extra":
             extra_ids.append(tx.id)
@@ -244,9 +255,9 @@ def commit_transactions(ctx: Ctx, drafts: list[Draft], start_cycle: bool = False
         income = next(d for d in drafts if d.type == "income" and d.income_kind == "base")
         lines.append("")
         lines.append(start_new_cycle(ctx, income.tx_date, income.amount or 0))
-    footer = _today_footer(ctx)
-    if footer and any(d.type == "expense" for d in drafts):
-        lines.append(footer)
+    expenses = [tx for tx in created if tx.type == "expense"]
+    if expenses:
+        lines += _after_expense(ctx, expenses)
     if extra_ids:
         set_pending(ctx, "extra_alloc", {"tx_ids": extra_ids})
         lines.append("Pemasukan tambahan ini masuk ke mana: tabungan, cadangan, atau jatah biasa?")
@@ -254,7 +265,25 @@ def commit_transactions(ctx: Ctx, drafts: list[Draft], start_cycle: bool = False
     return "\n".join(lines)
 
 
-def _today_footer(ctx: Ctx) -> str:
+def _after_expense(ctx: Ctx, txs: list[Transaction]) -> list[str]:
+    """Baris setelah pengeluaran dicatat/diubah: status tagihan (bayar kos), ringkasan hari ini,
+    dan peringatan anggaran (80%/100%/laju) untuk kategori yang tersentuh di siklus berjalan."""
+    from app.finance.alerts import check_budget_alerts
+    from app.finance.bills import link_payments
+
+    s = ctx.session
+    lines = link_payments(ctx, txs)
+    cycle = current_cycle(s)
+    st = compute_status(s, cycle, ctx.today) if cycle is not None else None
+    lines.append(_today_footer(ctx, st))
+    if st is not None:
+        touched = {tx.category_id for tx in txs
+                   if tx.category_id is not None and tx.deleted_at is None and tx.tx_date >= cycle.start_date}
+        lines += check_budget_alerts(ctx, st, touched)
+    return lines
+
+
+def _today_footer(ctx: Ctx, st: "Status | None" = None) -> str:
     s, today = ctx.session, ctx.today
     spent_today = s.scalar(
         select(func.coalesce(func.sum(Transaction.amount), 0))
@@ -262,9 +291,10 @@ def _today_footer(ctx: Ctx) -> str:
         .where(_live_expense(), Transaction.tx_date == today, Category.kind == "variable")
     )
     parts = [f"Pengeluaran hari ini: {rp(spent_today)}"]
-    cycle = current_cycle(s)
-    if cycle is not None:
-        st = compute_status(s, cycle, today)
+    if st is None:
+        cycle = current_cycle(s)
+        st = compute_status(s, cycle, today) if cycle is not None else None
+    if st is not None:
         left = st.flex_allowance - st.flex_spent_today
         parts.append(f"Sisa jatah hari ini: {rp_round(left)}")
     return " | ".join(parts)
@@ -308,6 +338,10 @@ def start_new_cycle(ctx: Ctx, start: date, income_amount: int) -> str:
         f"Tip: transfer tabungan dulu, lalu catat \"nabung 1,8jt\" "
         f"(target min {rp(cycle_target(cycle, 'min'))}, ideal {rp(cycle_target(cycle, 'ideal'))}).",
     ]
+    from app.finance.bills import bill_lines
+
+    # Pengingat H-3 kos (tgl 17 = awal siklus) digabung ke pesan awal siklus.
+    lines += bill_lines(s, ctx.today, until=days.next_start)
     if closed_note:
         lines.insert(0, closed_note)
     return "\n".join(lines)
@@ -399,11 +433,16 @@ def _left_text(amount: float) -> str:
 
 
 def budget_status(ctx: Ctx, category: str | None = None) -> str:
+    from app.finance.bills import bill_lines
+
     s = ctx.session
     cycle = current_cycle(s)
     if cycle is None:
-        return ('Belum ada siklus berjalan. Catat kiriman dulu, mis. "kiriman masuk 5.729.000", '
+        cat = resolve_category(s, category) if category else None
+        bills = bill_lines(s, ctx.today, category_id=cat.id if cat else None)
+        note = ('Belum ada siklus berjalan. Catat kiriman dulu, mis. "kiriman masuk 5.729.000", '
                 "nanti kutanya mau mulai siklus baru atau nggak.")
+        return "\n".join([note, *bills]) if cat is not None and bills else note
     st = compute_status(s, cycle, ctx.today)
     d = st.days
     lines = [
@@ -421,6 +460,7 @@ def budget_status(ctx: Ctx, category: str | None = None) -> str:
             allow = st.allowance(cat.id)
             lines.append(f"Jatah hari ini {rp_round(allow)} · terpakai {rp(st.spent_today.get(cat.id, 0))} · "
                          f"sisa {_left_text(allow - st.spent_today.get(cat.id, 0))}")
+        lines += bill_lines(s, ctx.today, category_id=cat.id)
         return "\n".join(lines)
 
     allow = st.flex_allowance
@@ -449,6 +489,7 @@ def budget_status(ctx: Ctx, category: str | None = None) -> str:
         extras.append(f"💰 Tabungan {rp(st.spent.get(tab.id, 0))} (min {rp(cycle_target(cycle, 'min'))})")
     if extras:
         lines.append(" · ".join(extras))
+    lines += bill_lines(s, ctx.today)
     return "\n".join(lines)
 
 
@@ -471,9 +512,7 @@ def _period_range(ctx: Ctx, period: str) -> tuple[date, date, str] | str:
         start = today - timedelta(days=6)
         return start, today, f"7 hari terakhir ({tgl(start, False)} – hari ini)"
     if period == "last_cycle":
-        cyc = ctx.session.scalar(
-            select(BudgetCycle).where(BudgetCycle.end_date.is_not(None)).order_by(BudgetCycle.start_date.desc())
-        )
+        cyc = last_closed_cycle(ctx.session)
         if cyc is None:
             return "Belum ada siklus yang sudah selesai."
         return cyc.start_date, cyc.end_date, f"Siklus lalu ({tgl(cyc.start_date, False)} – {tgl(cyc.end_date, False)})"
@@ -506,6 +545,8 @@ def spending_summary(ctx: Ctx, period: str = "this_cycle", group_by: str = "cate
     total = sum(a for _, a in variable)
     if not rows:
         return f"Belum ada pengeluaran — {label}."
+    if period == "last_cycle" and group_by != "top_items":
+        return _last_cycle_report(s, label, variable, others, total)
     lines = [f"📊 {label}: pengeluaran {rp(total)}"]
     if group_by == "top_items":
         top = s.execute(
@@ -521,6 +562,47 @@ def spending_summary(ctx: Ctx, period: str = "this_cycle", group_by: str = "cate
         lines += [f"{i}. {n}: {rp(a)} ({pct(a, total)})" for i, (n, a) in enumerate(variable, 1)]
     if others:
         lines.append("Di luar itu: " + ", ".join(f"{n} {rp(a)}" for n, a in others))
+    return "\n".join(lines)
+
+
+def cycle_snapshot(s: Session, cycle_id: int) -> dict[str, int]:
+    """Anggaran per kategori (nama -> nominal) SAAT siklus itu berjalan (tabel cycle_budgets),
+    bukan anggaran sekarang: perbandingan siklus lalu tetap valid walau anggaran diubah."""
+    rows = s.execute(
+        select(Category.name, CycleBudget.amount)
+        .join(Category, CycleBudget.category_id == Category.id)
+        .where(CycleBudget.cycle_id == cycle_id)
+    ).all()
+    return {n: int(a) for n, a in rows}
+
+
+def last_closed_cycle(s: Session) -> BudgetCycle | None:
+    return s.scalar(
+        select(BudgetCycle).where(BudgetCycle.end_date.is_not(None)).order_by(BudgetCycle.start_date.desc())
+    )
+
+
+def _last_cycle_report(s: Session, label: str, variable: list[tuple[str, int]], others: list[tuple[str, int]],
+                       total: int) -> str:
+    cyc = last_closed_cycle(s)
+    snap = cycle_snapshot(s, cyc.id) if cyc is not None else {}
+    kinds = {c.name: c.kind for c in all_categories(s)}
+    var_budget = sum(a for n, a in snap.items() if kinds.get(n) == "variable")
+    head = f"📊 {label}: pengeluaran {rp(total)}"
+    if var_budget:
+        head += f" dari anggaran {rp(var_budget)} ({pct(total, var_budget)})"
+    lines = [head]
+    for i, (n, a) in enumerate(variable, 1):
+        b = snap.get(n)
+        tail = f" · anggaran {rp(b)} ({pct(a, b)}){' ⚠️' if a > b else ''}" if b else ""
+        lines.append(f"{i}. {n}: {rp(a)} ({pct(a, total)}){tail}")
+    if others:
+        lines.append("Di luar itu: " + ", ".join(f"{n} {rp(a)}" for n, a in others))
+    if cyc is not None:
+        saved = dict(others).get("Tabungan", 0)
+        lo, hi = cycle_target(cyc, "min"), cycle_target(cyc, "ideal")
+        mark = "✅ ideal tercapai" if saved >= hi else "✅ minimal tercapai" if saved >= lo else "❌ di bawah minimal"
+        lines.append(f"💰 Tabungan {rp(saved)} (target min {rp(lo)}, ideal {rp(hi)}): {mark}")
     return "\n".join(lines)
 
 
@@ -628,9 +710,10 @@ def edit_transaction(ctx: Ctx, target: str | None, ch: Changes, confirmed: bool 
     s.flush()
     log_action(ctx, "transaction", tx.id, "update", before, tx_snapshot(tx))
     lines = [f"✏️ Diubah: {label}"] + [f"• {o}" for o in out]
-    footer = _today_footer(ctx)
-    if footer:
-        lines.append(footer)
+    if tx.type == "expense":
+        lines += _after_expense(ctx, [tx])
+    else:
+        lines.append(_today_footer(ctx))
     lines.append(UNDO_HINT)
     return "\n".join(lines)
 
@@ -766,11 +849,22 @@ def _revert(s: Session, a: ActionLog, now: datetime) -> str | None:
             else:
                 cb.amount = before["amount"]
         return None
+    if a.entity == "budget_alert":
+        key = a.after_json or {}
+        s.execute(delete(BudgetAlert).where(
+            BudgetAlert.cycle_id == key.get("cycle_id"), BudgetAlert.category_id == key.get("category_id"),
+            BudgetAlert.level == key.get("level"),
+        ))
+        return None
+    if a.entity == "bill_payment":
+        s.execute(delete(BillPayment).where(BillPayment.id == a.entity_id))
+        return None
     if a.entity == "cycle":
         cyc = s.get(BudgetCycle, a.entity_id)
         if cyc is None:
             return None
         if a.action == "create":
+            s.execute(delete(BudgetAlert).where(BudgetAlert.cycle_id == cyc.id))
             s.execute(delete(CycleBudget).where(CycleBudget.cycle_id == cyc.id))
             s.delete(cyc)
             return f"• Siklus mulai {tgl(cyc.start_date)} dibatalkan"
