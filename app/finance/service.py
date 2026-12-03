@@ -1,0 +1,828 @@
+"""Operasi keuangan di database (tool agent).
+
+Semua angka berasal dari database dan fungsi kode. Setiap perubahan dicatat di
+action_log (grup = source_msg_id) sehingga "undo" membatalkan satu pesan utuh.
+Transaksi tidak pernah dihapus permanen (soft delete lewat deleted_at).
+"""
+
+import json
+import re
+from dataclasses import asdict, dataclass, field
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import case, delete, func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.orm import Session
+
+from app.finance.cycle import CycleDays, cycle_days, daily_allowance
+from app.finance.fmt import pct, rp, rp_round, tgl, today_wib
+from app.finance.parsing import (
+    DEFAULT_CATEGORY,
+    find_amounts,
+    guess_category,
+    normalize,
+    parse_amount,
+    yes_no,
+)
+from app.models import ActionLog, BudgetCycle, Category, CycleBudget, Setting, Transaction
+
+PENDING_KEY = "pending"
+PENDING_TTL = timedelta(minutes=30)
+UNDO_HINT = 'Salah? ketik "undo".'
+MAKAN = "Makan & Minum"
+
+
+@dataclass
+class Ctx:
+    session: Session
+    now: datetime  # UTC, aware
+    msg_id: str
+
+    @property
+    def today(self) -> date:
+        return today_wib(self.now)
+
+
+# --- settings & pending -----------------------------------------------------------
+
+
+def _settings(session: Session) -> dict[str, str | None]:
+    """Semua settings, dibaca sekali per sesi DB (hemat bolak-balik ke database)."""
+    cache = session.info.get("settings")
+    if cache is None:
+        cache = dict(session.execute(select(Setting.key, Setting.value)).tuples().all())
+        session.info["settings"] = cache
+    return cache
+
+
+def get_setting(session: Session, key: str, default: str = "") -> str:
+    value = _settings(session).get(key)
+    return value if value not in (None, "") else default
+
+
+def set_setting(session: Session, key: str, value: str) -> None:
+    stmt = pg_insert(Setting).values(key=key, value=value)
+    session.execute(stmt.on_conflict_do_update(index_elements=["key"], set_={"value": value}))
+    _settings(session)[key] = value
+
+
+def setting_int(session: Session, key: str, default: int) -> int:
+    try:
+        return int(get_setting(session, key, str(default)))
+    except ValueError:
+        return default
+
+
+def get_pending(ctx: Ctx) -> dict[str, Any] | None:
+    raw = get_setting(ctx.session, PENDING_KEY)
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+        created = datetime.fromisoformat(data["created_at"])
+    except (ValueError, KeyError, TypeError):
+        return None
+    if ctx.now - created > PENDING_TTL:
+        return None
+    return data
+
+
+def set_pending(ctx: Ctx, kind: str, payload: dict[str, Any]) -> None:
+    data = {"kind": kind, "payload": payload, "created_at": ctx.now.isoformat(), "msg_id": ctx.msg_id}
+    set_setting(ctx.session, PENDING_KEY, json.dumps(data))
+
+
+def clear_pending(ctx: Ctx) -> None:
+    if get_setting(ctx.session, PENDING_KEY):
+        set_setting(ctx.session, PENDING_KEY, "")
+
+
+# --- kategori ---------------------------------------------------------------------
+
+
+def all_categories(session: Session) -> list[Category]:
+    """Dibaca sekali per sesi DB; objeknya tetap objek ORM yang sama (perubahan ikut terlihat)."""
+    cache = session.info.get("categories")
+    if cache is None:
+        cache = list(session.scalars(select(Category).order_by(Category.id)))
+        session.info["categories"] = cache
+    return cache
+
+
+def resolve_category(session: Session, name: str | None) -> Category | None:
+    """Nama kategori dari LLM/pengguna -> baris kategori (toleran: "makan", "pulsa")."""
+    if not name:
+        return None
+    cats = all_categories(session)
+    n = normalize(name)
+    for c in cats:
+        if normalize(c.name) == n:
+            return c
+    guessed = guess_category(n)
+    if guessed:
+        for c in cats:
+            if c.name == guessed:
+                return c
+    for c in cats:
+        if n and n in normalize(c.name):
+            return c
+    return None
+
+
+# --- action_log -------------------------------------------------------------------
+
+
+def _jsonable(value: Any) -> Any:
+    if isinstance(value, Decimal):
+        return int(value)
+    if isinstance(value, datetime | date):
+        return value.isoformat()
+    return value
+
+
+def tx_snapshot(tx: Transaction) -> dict[str, Any]:
+    cols = ["type", "amount", "category_id", "description", "tx_date", "income_kind", "extra_alloc", "deleted_at"]
+    return {c: _jsonable(getattr(tx, c)) for c in cols}
+
+
+def log_action(
+    ctx: Ctx, entity: str, entity_id: int | None, action: str,
+    before: dict[str, Any] | None, after: dict[str, Any] | None,
+) -> None:
+    ctx.session.add(
+        ActionLog(entity=entity, entity_id=entity_id, action=action, before_json=before,
+                  after_json=after, source_msg_id=ctx.msg_id)
+    )
+
+
+# --- draf transaksi ---------------------------------------------------------------
+
+
+@dataclass
+class Draft:
+    type: str  # expense | income
+    amount: int | None
+    description: str
+    category: str | None  # nama kategori (expense)
+    tx_date: date
+    income_kind: str | None = None  # base | extra
+
+    def to_json(self) -> dict[str, Any]:
+        d = asdict(self)
+        d["tx_date"] = self.tx_date.isoformat()
+        return d
+
+    @classmethod
+    def from_json(cls, d: dict[str, Any]) -> "Draft":
+        return cls(**{**d, "tx_date": date.fromisoformat(d["tx_date"])})
+
+
+def _draft_line(d: Draft, show_date: bool) -> str:
+    when = f" [{tgl(d.tx_date)}]" if show_date else ""
+    if d.type == "income":
+        label = "kiriman/pemasukan dasar" if d.income_kind == "base" else "pemasukan tambahan"
+        return f"• {d.description}: +{rp(d.amount or 0)} ({label}){when}"
+    return f"• {d.description}: {rp(d.amount or 0)} ({d.category}){when}"
+
+
+def _lines(drafts: list[Draft], header: str) -> list[str]:
+    dates = {d.tx_date for d in drafts}
+    if len(dates) == 1:
+        return [f"{header} ({tgl(next(iter(dates)))}):"] + [_draft_line(d, False) for d in drafts]
+    return [f"{header}:"] + [_draft_line(d, True) for d in drafts]
+
+
+def propose_transactions(ctx: Ctx, drafts: list[Draft]) -> str:
+    """Tanya dulu bila perlu (nominal kosong, kiriman = siklus baru, > Rp5 juta); selain itu catat."""
+    for i, d in enumerate(drafts):
+        if d.amount is None:
+            set_pending(ctx, "clarify_amount", {"drafts": [x.to_json() for x in drafts], "index": i})
+            return f"{d.description} berapa nominalnya?"
+    threshold = setting_int(ctx.session, "big_amount_threshold", 5_000_000)
+    big = [d for d in drafts if (d.amount or 0) > threshold]
+    payload = {"drafts": [d.to_json() for d in drafts]}
+    if any(d.type == "income" and d.income_kind == "base" for d in drafts):
+        set_pending(ctx, "cycle_start", payload)
+        lines = _lines(drafts, "Mau kucatat")
+        if big:
+            lines.append(f"⚠️ Nominal di atas {rp(threshold)}, cek lagi ya.")
+        lines.append("Mulai siklus baru hari ini?")
+        lines.append('Balas "ya" (catat + siklus baru), "catat aja" (tanpa siklus baru), atau "batal".')
+        return "\n".join(lines)
+    if big:
+        set_pending(ctx, "big_amount", payload)
+        lines = _lines(drafts, "Mau kucatat")
+        lines.append(f"⚠️ Ada nominal di atas {rp(threshold)}. Yakin? (ya/batal)")
+        return "\n".join(lines)
+    return commit_transactions(ctx, drafts)
+
+
+def commit_transactions(ctx: Ctx, drafts: list[Draft], start_cycle: bool = False) -> str:
+    s = ctx.session
+    cats = {c.name: c for c in all_categories(s)}
+    extra_ids: list[int] = []
+    for d in drafts:
+        cat = (cats.get(d.category or "") or cats.get(DEFAULT_CATEGORY)) if d.type == "expense" else None
+        if cat is not None:
+            d.category = cat.name
+        tx = Transaction(
+            type=d.type, amount=d.amount, category_id=cat.id if cat else None,
+            description=d.description, tx_date=d.tx_date, source_msg_id=ctx.msg_id,
+            income_kind=d.income_kind if d.type == "income" else None,
+        )
+        s.add(tx)
+        s.flush()
+        log_action(ctx, "transaction", tx.id, "create", None, tx_snapshot(tx))
+        if d.type == "income" and d.income_kind == "extra":
+            extra_ids.append(tx.id)
+
+    lines = _lines(drafts, "✅ Tercatat")
+    if start_cycle:
+        income = next(d for d in drafts if d.type == "income" and d.income_kind == "base")
+        lines.append("")
+        lines.append(start_new_cycle(ctx, income.tx_date, income.amount or 0))
+    footer = _today_footer(ctx)
+    if footer and any(d.type == "expense" for d in drafts):
+        lines.append(footer)
+    if extra_ids:
+        set_pending(ctx, "extra_alloc", {"tx_ids": extra_ids})
+        lines.append("Pemasukan tambahan ini masuk ke mana: tabungan, cadangan, atau jatah biasa?")
+    lines.append(UNDO_HINT)
+    return "\n".join(lines)
+
+
+def _today_footer(ctx: Ctx) -> str:
+    s, today = ctx.session, ctx.today
+    spent_today = s.scalar(
+        select(func.coalesce(func.sum(Transaction.amount), 0))
+        .join(Category, Transaction.category_id == Category.id)
+        .where(_live_expense(), Transaction.tx_date == today, Category.kind == "variable")
+    )
+    parts = [f"Pengeluaran hari ini: {rp(spent_today)}"]
+    cycle = current_cycle(s)
+    if cycle is not None:
+        st = compute_status(s, cycle, today)
+        left = st.flex_allowance - st.flex_spent_today
+        parts.append(f"Sisa jatah hari ini: {rp_round(left)}")
+    return " | ".join(parts)
+
+
+# --- siklus -----------------------------------------------------------------------
+
+
+def current_cycle(session: Session) -> BudgetCycle | None:
+    return session.scalar(
+        select(BudgetCycle).where(BudgetCycle.end_date.is_(None)).order_by(BudgetCycle.id.desc())
+    )
+
+
+def start_new_cycle(ctx: Ctx, start: date, income_amount: int) -> str:
+    s = ctx.session
+    open_cycle = current_cycle(s)
+    if open_cycle is not None and open_cycle.start_date >= start:
+        return f"ℹ️ Siklus yang mulai {tgl(open_cycle.start_date)} masih berjalan, jadi nggak bikin siklus baru."
+    closed_note = ""
+    if open_cycle is not None:
+        open_cycle.end_date = start - timedelta(days=1)
+        log_action(ctx, "cycle", open_cycle.id, "update", {"end_date": None},
+                   {"end_date": open_cycle.end_date.isoformat()})
+        s.flush()  # tutup dulu: hanya boleh ada satu siklus berjalan
+        closed_note = f"Siklus lalu ditutup ({tgl(open_cycle.start_date, False)} – {tgl(open_cycle.end_date, False)})."
+    cycle = BudgetCycle(start_date=start, income_amount=income_amount)
+    s.add(cycle)
+    s.flush()
+    log_action(ctx, "cycle", cycle.id, "create", None, {"start_date": start.isoformat()})
+    for c in all_categories(s):
+        s.add(CycleBudget(cycle_id=cycle.id, category_id=c.id, amount=c.monthly_budget))
+    s.flush()
+
+    st = compute_status(s, cycle, ctx.today)
+    days = st.days
+    lines = [
+        f"🔄 Siklus baru: {tgl(start)} – {tgl(days.next_start - timedelta(days=1))} ({days.total} hari).",
+        f"Jatah harian fleksibel: ~{rp_round(st.flex_budget / days.total)}/hari "
+        f"(makan ~{rp_round(st.makan_budget / days.total)}/hari).",
+        f"Tip: transfer tabungan dulu, lalu catat \"nabung 1,8jt\" "
+        f"(target min {rp(cycle_target(cycle, 'min'))}, ideal {rp(cycle_target(cycle, 'ideal'))}).",
+    ]
+    if closed_note:
+        lines.insert(0, closed_note)
+    return "\n".join(lines)
+
+
+def cycle_target(cycle: BudgetCycle, which: str) -> int:
+    value = cycle.savings_target_min if which == "min" else cycle.savings_target_ideal
+    return int(value if value is not None else (1_800_000 if which == "min" else 2_000_000))
+
+
+@dataclass
+class Status:
+    cycle: BudgetCycle
+    days: CycleDays
+    cats: list[Category]
+    budget: dict[int, int]
+    spent: dict[int, int]
+    spent_today: dict[int, int]
+    extra_spend: int = 0
+    flex_ids: set[int] = field(default_factory=set)
+    makan_id: int | None = None
+
+    @property
+    def flex_budget(self) -> int:
+        return sum(self.budget.get(i, 0) for i in self.flex_ids) + self.extra_spend
+
+    @property
+    def flex_spent(self) -> int:
+        return sum(self.spent.get(i, 0) for i in self.flex_ids)
+
+    @property
+    def flex_spent_today(self) -> int:
+        return sum(self.spent_today.get(i, 0) for i in self.flex_ids)
+
+    @property
+    def flex_allowance(self) -> float:
+        return daily_allowance(self.flex_budget, self.flex_spent - self.flex_spent_today, self.days.left)
+
+    @property
+    def makan_budget(self) -> int:
+        return self.budget.get(self.makan_id, 0) if self.makan_id else 0
+
+    def allowance(self, cat_id: int) -> float:
+        before = self.spent.get(cat_id, 0) - self.spent_today.get(cat_id, 0)
+        return daily_allowance(self.budget.get(cat_id, 0), before, self.days.left)
+
+
+def _live_expense() -> Any:
+    return (Transaction.type == "expense") & Transaction.deleted_at.is_(None)
+
+
+def compute_status(s: Session, cycle: BudgetCycle, today: date) -> Status:
+    cycle_day = setting_int(s, "expected_cycle_day", 17)
+    days = cycle_days(cycle.start_date, today, cycle_day)
+    cats = all_categories(s)
+    budget = {
+        r.category_id: int(r.amount)
+        for r in s.scalars(select(CycleBudget).where(CycleBudget.cycle_id == cycle.id))
+    }
+    in_cycle = Transaction.tx_date >= cycle.start_date
+    if cycle.end_date is not None:
+        in_cycle = in_cycle & (Transaction.tx_date <= cycle.end_date)
+    rows = s.execute(
+        select(
+            Transaction.category_id,
+            func.sum(Transaction.amount),
+            func.sum(case((Transaction.tx_date == today, Transaction.amount), else_=0)),
+        )
+        .where(_live_expense(), in_cycle)
+        .group_by(Transaction.category_id)
+    ).all()
+    spent = {r[0]: int(r[1]) for r in rows if r[0] is not None}
+    spent_today = {r[0]: int(r[2]) for r in rows if r[0] is not None}
+    extra_spend = s.scalar(
+        select(func.coalesce(func.sum(Transaction.amount), 0)).where(
+            Transaction.type == "income", Transaction.deleted_at.is_(None),
+            Transaction.extra_alloc == "spend", in_cycle,
+        )
+    )
+    return Status(
+        cycle=cycle, days=days, cats=cats, budget=budget, spent=spent, spent_today=spent_today,
+        extra_spend=int(extra_spend), flex_ids={c.id for c in cats if c.in_daily_allowance},
+        makan_id=next((c.id for c in cats if c.name == MAKAN), None),
+    )
+
+
+def _left_text(amount: float) -> str:
+    return rp_round(amount) if amount >= 0 else f"lebih {rp_round(-amount)}"
+
+
+def budget_status(ctx: Ctx, category: str | None = None) -> str:
+    s = ctx.session
+    cycle = current_cycle(s)
+    if cycle is None:
+        return ('Belum ada siklus berjalan. Catat kiriman dulu, mis. "kiriman masuk 5.729.000", '
+                "nanti kutanya mau mulai siklus baru atau nggak.")
+    st = compute_status(s, cycle, ctx.today)
+    d = st.days
+    lines = [
+        f"📊 Siklus {tgl(d.start, False)} – {tgl(d.next_start - timedelta(days=1), False)} · "
+        f"hari ke-{d.day_no}/{d.total} (sisa {d.left} hari)"
+    ]
+    if d.overdue:
+        lines.append(f"⚠️ Sudah lewat perkiraan siklus baru ({tgl(d.next_start)}). Kiriman sudah masuk?")
+
+    cat = resolve_category(s, category) if category else None
+    if cat is not None:
+        b, sp = st.budget.get(cat.id, 0), st.spent.get(cat.id, 0)
+        lines.append(f"{cat.name}: terpakai {rp(sp)} dari {rp(b)} ({pct(sp, b)}), sisa {_left_text(b - sp)}")
+        if cat.in_daily_allowance:
+            allow = st.allowance(cat.id)
+            lines.append(f"Jatah hari ini {rp_round(allow)} · terpakai {rp(st.spent_today.get(cat.id, 0))} · "
+                         f"sisa {_left_text(allow - st.spent_today.get(cat.id, 0))}")
+        return "\n".join(lines)
+
+    allow = st.flex_allowance
+    lines.append(f"💸 Jatah fleksibel hari ini: {rp_round(allow)} · terpakai {rp(st.flex_spent_today)} · "
+                 f"sisa {_left_text(allow - st.flex_spent_today)}")
+    if st.makan_id:
+        m_allow = st.allowance(st.makan_id)
+        m_today = st.spent_today.get(st.makan_id, 0)
+        lines.append(f"🍚 Makan hari ini: jatah {rp_round(m_allow)} · terpakai {rp(m_today)} · "
+                     f"sisa {_left_text(m_allow - m_today)}")
+    lines.append(f"Sisa anggaran fleksibel: {_left_text(st.flex_budget - st.flex_spent)} dari {rp(st.flex_budget)}")
+    lines.append("Per kategori (terpakai / anggaran):")
+    for c in st.cats:
+        if c.kind != "variable":
+            continue
+        b, sp = st.budget.get(c.id, 0), st.spent.get(c.id, 0)
+        if b or sp:
+            flag = " ⚠️" if b and sp >= 0.8 * b else ""
+            lines.append(f"• {c.name}: {rp(sp)} / {rp(b)} ({pct(sp, b)}){flag}")
+    by_name = {c.name: c for c in st.cats}
+    kos, tab = by_name.get("Kos & Tempat Tinggal"), by_name.get("Tabungan")
+    extras = []
+    if kos:
+        extras.append(f"🏠 Kos {rp(st.spent.get(kos.id, 0))}/{rp(st.budget.get(kos.id, 0))}")
+    if tab:
+        extras.append(f"💰 Tabungan {rp(st.spent.get(tab.id, 0))} (min {rp(cycle_target(cycle, 'min'))})")
+    if extras:
+        lines.append(" · ".join(extras))
+    return "\n".join(lines)
+
+
+# --- ringkasan pengeluaran --------------------------------------------------------
+
+PERIODS = ["today", "yesterday", "this_week", "last_7_days", "this_cycle", "last_cycle", "this_month"]
+
+
+def _period_range(ctx: Ctx, period: str) -> tuple[date, date, str] | str:
+    today = ctx.today
+    if period == "today":
+        return today, today, f"Hari ini ({tgl(today)})"
+    if period == "yesterday":
+        y = today - timedelta(days=1)
+        return y, y, f"Kemarin ({tgl(y)})"
+    if period == "this_week":
+        start = today - timedelta(days=today.weekday())
+        return start, today, f"Minggu ini ({tgl(start, False)} – hari ini)"
+    if period == "last_7_days":
+        start = today - timedelta(days=6)
+        return start, today, f"7 hari terakhir ({tgl(start, False)} – hari ini)"
+    if period == "last_cycle":
+        cyc = ctx.session.scalar(
+            select(BudgetCycle).where(BudgetCycle.end_date.is_not(None)).order_by(BudgetCycle.start_date.desc())
+        )
+        if cyc is None:
+            return "Belum ada siklus yang sudah selesai."
+        return cyc.start_date, cyc.end_date, f"Siklus lalu ({tgl(cyc.start_date, False)} – {tgl(cyc.end_date, False)})"
+    if period == "this_cycle":
+        cyc = current_cycle(ctx.session)
+        if cyc is not None:
+            return cyc.start_date, today, f"Siklus ini ({tgl(cyc.start_date, False)} – hari ini)"
+        start = today.replace(day=1)
+        return start, today, f"Bulan ini ({tgl(start, False)} – hari ini; belum ada siklus)"
+    start = today.replace(day=1)  # this_month
+    return start, today, f"Bulan ini ({tgl(start, False)} – hari ini)"
+
+
+def spending_summary(ctx: Ctx, period: str = "this_cycle", group_by: str = "category") -> str:
+    rng = _period_range(ctx, period if period in PERIODS else "this_cycle")
+    if isinstance(rng, str):
+        return rng
+    start, end, label = rng
+    s = ctx.session
+    in_range = (Transaction.tx_date >= start) & (Transaction.tx_date <= end)
+    rows = s.execute(
+        select(Category.name, Category.kind, func.sum(Transaction.amount))
+        .join(Category, Transaction.category_id == Category.id)
+        .where(_live_expense(), in_range)
+        .group_by(Category.name, Category.kind)
+        .order_by(func.sum(Transaction.amount).desc())
+    ).all()
+    variable = [(n, int(a)) for n, k, a in rows if k == "variable"]
+    others = [(n, int(a)) for n, k, a in rows if k != "variable"]
+    total = sum(a for _, a in variable)
+    if not rows:
+        return f"Belum ada pengeluaran — {label}."
+    lines = [f"📊 {label}: pengeluaran {rp(total)}"]
+    if group_by == "top_items":
+        top = s.execute(
+            select(Transaction.description, Transaction.amount, Transaction.tx_date)
+            .join(Category, Transaction.category_id == Category.id)
+            .where(_live_expense(), in_range, Category.kind == "variable")
+            .order_by(Transaction.amount.desc(), Transaction.id.desc())
+            .limit(5)
+        ).all()
+        lines.append("5 pengeluaran terbesar:")
+        lines += [f"{i}. {d or '-'}: {rp(a)} ({tgl(t, False)})" for i, (d, a, t) in enumerate(top, 1)]
+    else:
+        lines += [f"{i}. {n}: {rp(a)} ({pct(a, total)})" for i, (n, a) in enumerate(variable, 1)]
+    if others:
+        lines.append("Di luar itu: " + ", ".join(f"{n} {rp(a)}" for n, a in others))
+    return "\n".join(lines)
+
+
+# --- edit & hapus -----------------------------------------------------------------
+
+_STOP = {
+    "yang", "yg", "tadi", "td", "salah", "kemarin", "kemaren", "hari", "ini", "itu", "buat", "untuk",
+    "harusnya", "seharusnya", "transaksi", "catatan", "terakhir", "last", "barusan", "aku", "nya",
+}
+_LAST = {"", "terakhir", "last", "yang terakhir", "barusan", "tadi", "yang tadi"}
+
+
+def find_transaction(s: Session, target: str | None, today: date) -> Transaction | None:
+    base = (
+        select(Transaction)
+        .where(Transaction.deleted_at.is_(None), Transaction.tx_date >= today - timedelta(days=30))
+        .order_by(Transaction.created_at.desc(), Transaction.id.desc())
+    )
+    t = normalize(target or "")
+    if t in _LAST:
+        return s.scalar(base.limit(1))
+    words = [w for w in re.findall(r"\w+", t) if len(w) >= 2 and w not in _STOP]
+    if not words:
+        return s.scalar(base.limit(1))
+    hit = s.scalar(base.where(*[Transaction.description.icontains(w, autoescape=True) for w in words]).limit(1))
+    if hit:  # semua kata cocok
+        return hit
+    for w in words:  # salah satu kata
+        hit = s.scalar(base.where(Transaction.description.icontains(w, autoescape=True)).limit(1))
+        if hit:
+            return hit
+    cat = resolve_category(s, t)
+    if cat is not None:
+        return s.scalar(base.where(Transaction.category_id == cat.id).limit(1))
+    return None
+
+
+@dataclass
+class Changes:
+    amount: int | None = None
+    category: str | None = None
+    description: str | None = None
+    tx_date: date | None = None
+    delete: bool = False
+
+    def to_json(self) -> dict[str, Any]:
+        d = asdict(self)
+        d["tx_date"] = self.tx_date.isoformat() if self.tx_date else None
+        return d
+
+    @classmethod
+    def from_json(cls, d: dict[str, Any]) -> "Changes":
+        return cls(**{**d, "tx_date": date.fromisoformat(d["tx_date"]) if d.get("tx_date") else None})
+
+    def empty(self) -> bool:
+        return not (self.amount or self.category or self.description or self.tx_date or self.delete)
+
+
+def _cat_name(s: Session, cat_id: int | None) -> str:
+    if cat_id is None:
+        return "-"
+    c = s.get(Category, cat_id)
+    return c.name if c else "-"
+
+
+def edit_transaction(ctx: Ctx, target: str | None, ch: Changes, confirmed: bool = False,
+                     tx_id: int | None = None) -> str:
+    s = ctx.session
+    tx = s.get(Transaction, tx_id) if tx_id else find_transaction(s, target, ctx.today)
+    if tx is None or tx.deleted_at is not None:
+        return f'Hmm, nggak nemu transaksi "{target}" dalam 30 hari terakhir. Sebut namanya lagi ya.'
+    if ch.empty():
+        return f'Mau diubah jadi apa? Mis. "yang {(tx.description or "itu").lower()} harusnya 15rb".'
+    threshold = setting_int(s, "big_amount_threshold", 5_000_000)
+    if ch.amount and ch.amount > threshold and not confirmed:
+        set_pending(ctx, "big_edit", {"tx_id": tx.id, "changes": ch.to_json()})
+        return f"⚠️ {tx.description}: {rp(int(tx.amount))} → {rp(ch.amount)} (di atas {rp(threshold)}). Yakin? (ya/batal)"
+
+    before = tx_snapshot(tx)
+    label = f"{tx.description} ({tgl(tx.tx_date)})"
+    if ch.delete:
+        tx.deleted_at = ctx.now
+        s.flush()
+        log_action(ctx, "transaction", tx.id, "update", before, tx_snapshot(tx))
+        return f"🗑️ Dihapus: {tx.description} {rp(int(tx.amount))} ({tgl(tx.tx_date)}).\n{UNDO_HINT}"
+    out = []
+    if ch.amount and ch.amount != int(tx.amount):
+        out.append(f"nominal {rp(int(tx.amount))} → {rp(ch.amount)}")
+        tx.amount = ch.amount
+    if ch.category and tx.type == "expense":
+        cat = resolve_category(s, ch.category)
+        if cat is None:
+            return f'Kategori "{ch.category}" nggak ada.'
+        if cat.id != tx.category_id:
+            out.append(f"kategori {_cat_name(s, tx.category_id)} → {cat.name}")
+            tx.category_id = cat.id
+    if ch.description and ch.description != tx.description:
+        out.append(f'nama "{tx.description}" → "{ch.description}"')
+        tx.description = ch.description
+    if ch.tx_date and ch.tx_date != tx.tx_date:
+        out.append(f"tanggal {tgl(tx.tx_date)} → {tgl(ch.tx_date)}")
+        tx.tx_date = ch.tx_date
+    if not out:
+        return f"{label} sudah begitu, nggak ada yang berubah."
+    s.flush()
+    log_action(ctx, "transaction", tx.id, "update", before, tx_snapshot(tx))
+    lines = [f"✏️ Diubah: {label}"] + [f"• {o}" for o in out]
+    footer = _today_footer(ctx)
+    if footer:
+        lines.append(footer)
+    lines.append(UNDO_HINT)
+    return "\n".join(lines)
+
+
+# --- anggaran ---------------------------------------------------------------------
+
+
+def set_budget(ctx: Ctx, category: str, amount: int) -> str:
+    s = ctx.session
+    cat = resolve_category(s, category)
+    if cat is None:
+        names = ", ".join(c.name for c in all_categories(s))
+        return f'Kategori "{category}" nggak ada. Pilihan: {names}.'
+    old = int(cat.monthly_budget)
+    cat.monthly_budget = amount
+    log_action(ctx, "category", cat.id, "update", {"monthly_budget": old}, {"monthly_budget": amount})
+    cycle = current_cycle(s)
+    if cycle is not None:
+        cb = s.get(CycleBudget, (cycle.id, cat.id))
+        key = {"cycle_id": cycle.id, "category_id": cat.id}
+        if cb is None:
+            s.add(CycleBudget(cycle_id=cycle.id, category_id=cat.id, amount=amount))
+            log_action(ctx, "cycle_budget", None, "create", None, {**key, "amount": amount})
+        else:
+            log_action(ctx, "cycle_budget", None, "update", {**key, "amount": int(cb.amount)},
+                       {**key, "amount": amount})
+            cb.amount = amount
+    s.flush()
+    total = int(s.scalar(select(func.sum(Category.monthly_budget))) or 0)
+    base_income = setting_int(s, "base_income", 5_729_000)
+    scope = "siklus ini dan berikutnya" if cycle else "mulai siklus berikutnya"
+    lines = [f"🎯 Anggaran {cat.name}: {rp(old)} → {rp(amount)} ({scope})."]
+    note = f"Total semua anggaran: {rp(total)} (pemasukan dasar {rp(base_income)})"
+    if total > base_income:
+        note += f" ⚠️ lebih {rp(total - base_income)}"
+    lines += [note, UNDO_HINT]
+    return "\n".join(lines)
+
+
+# --- pemasukan tambahan -----------------------------------------------------------
+
+_ALLOC = {
+    "saving": {"tabungan", "nabung", "tabung", "ke tabungan", "saving"},
+    "reserve": {"cadangan", "ke cadangan", "reserve", "dana darurat"},
+    "spend": {"jatah", "jatah biasa", "biasa", "pakai", "dipakai", "belanja", "spend", "ke jatah biasa"},
+}
+
+
+def parse_alloc(text: str) -> str | None:
+    t = normalize(text)
+    for key, words in _ALLOC.items():
+        if t in words:
+            return key
+    return None
+
+
+def set_extra_alloc(ctx: Ctx, tx_ids: list[int], alloc: str) -> str:
+    label = {"saving": "tabungan", "reserve": "cadangan", "spend": "jatah biasa (menambah jatah fleksibel)"}[alloc]
+    for tx_id in tx_ids:
+        tx = ctx.session.get(Transaction, tx_id)
+        if tx is None or tx.deleted_at is not None:
+            continue
+        before = tx_snapshot(tx)
+        tx.extra_alloc = alloc
+        ctx.session.flush()
+        log_action(ctx, "transaction", tx.id, "update", before, tx_snapshot(tx))
+    return f"👍 Pemasukan tambahan masuk ke {label}.\n{UNDO_HINT}"
+
+
+# --- undo -------------------------------------------------------------------------
+
+
+def undo_last(ctx: Ctx) -> str:
+    s = ctx.session
+    last = s.scalar(select(ActionLog).where(ActionLog.undone_at.is_(None)).order_by(ActionLog.id.desc()))
+    if last is None:
+        return "Nggak ada yang bisa di-undo."
+    group_filter = (
+        ActionLog.source_msg_id == last.source_msg_id if last.source_msg_id is not None
+        else ActionLog.id == last.id
+    )
+    group = list(s.scalars(
+        select(ActionLog).where(ActionLog.undone_at.is_(None), group_filter).order_by(ActionLog.id.desc())
+    ))
+    lines = ["↩️ Dibatalkan:"]
+    for a in group:
+        line = _revert(s, a, ctx.now)
+        a.undone_at = ctx.now
+        s.flush()
+        if line:
+            lines.append(line)
+    clear_pending(ctx)
+    return "\n".join(lines)
+
+
+def _revert(s: Session, a: ActionLog, now: datetime) -> str | None:
+    before = a.before_json or {}
+    if a.entity == "transaction":
+        tx = s.get(Transaction, a.entity_id)
+        if tx is None:
+            return None
+        if a.action == "create":
+            tx.deleted_at = now
+            sign = "+" if tx.type == "income" else ""
+            return f"• Catatan dihapus: {tx.description} {sign}{rp(int(tx.amount))}"
+        for col, value in before.items():
+            if col == "tx_date" and value:
+                value = date.fromisoformat(value)
+            elif col == "deleted_at" and value:
+                value = datetime.fromisoformat(value)
+            setattr(tx, col, value)
+        return f"• {tx.description} dikembalikan: {rp(int(tx.amount))} ({_cat_name(s, tx.category_id)})"
+    if a.entity == "category":
+        cat = s.get(Category, a.entity_id)
+        if cat is None:
+            return None
+        cat.monthly_budget = before["monthly_budget"]
+        return f"• Anggaran {cat.name} kembali {rp(before['monthly_budget'])}"
+    if a.entity == "cycle_budget":
+        key = a.before_json if a.action == "update" else a.after_json
+        cb = s.get(CycleBudget, (key["cycle_id"], key["category_id"]))
+        if cb is not None:
+            if a.action == "create":
+                s.delete(cb)
+            else:
+                cb.amount = before["amount"]
+        return None
+    if a.entity == "cycle":
+        cyc = s.get(BudgetCycle, a.entity_id)
+        if cyc is None:
+            return None
+        if a.action == "create":
+            s.execute(delete(CycleBudget).where(CycleBudget.cycle_id == cyc.id))
+            s.delete(cyc)
+            return f"• Siklus mulai {tgl(cyc.start_date)} dibatalkan"
+        cyc.end_date = None
+        return f"• Siklus mulai {tgl(cyc.start_date)} berjalan lagi"
+    return None
+
+
+# --- konfirmasi yang tertunda ----------------------------------------------------
+
+
+@dataclass
+class PendingOutcome:
+    handled: bool
+    intent: str = ""
+    reply: str = ""
+    dropped: bool = False  # ada pertanyaan tertunda yang dianggap batal
+
+
+def resolve_pending(ctx: Ctx, text: str) -> PendingOutcome:
+    pending = get_pending(ctx)
+    if pending is None:
+        return PendingOutcome(False)
+    kind, payload = pending["kind"], pending["payload"]
+    answer = yes_no(text)
+    clear_pending(ctx)
+
+    if kind == "clarify_amount":
+        drafts = [Draft.from_json(d) for d in payload["drafts"]]
+        amounts = find_amounts(text)
+        amount = parse_amount(text) or (amounts[0].value if len(amounts) == 1 else None)
+        if amount is not None:
+            drafts[payload["index"]].amount = amount
+            return PendingOutcome(True, "add_transactions", propose_transactions(ctx, drafts))
+        if answer == "no":
+            return PendingOutcome(True, "cancel", "Oke, nggak jadi dicatat.")
+        return PendingOutcome(False, dropped=True)
+
+    if kind in ("cycle_start", "big_amount"):
+        if answer is None:
+            return PendingOutcome(False, dropped=True)
+        if answer == "no":
+            return PendingOutcome(True, "cancel", "Oke, batal. Nggak ada yang dicatat.")
+        drafts = [Draft.from_json(d) for d in payload["drafts"]]
+        start = kind == "cycle_start" and answer == "yes"
+        return PendingOutcome(True, "start_cycle" if start else "add_transactions",
+                              commit_transactions(ctx, drafts, start_cycle=start))
+
+    if kind == "big_edit":
+        if answer is None:
+            return PendingOutcome(False, dropped=True)
+        if answer == "no":
+            return PendingOutcome(True, "cancel", "Oke, nggak jadi diubah.")
+        ch = Changes.from_json(payload["changes"])
+        return PendingOutcome(True, "edit_transaction",
+                              edit_transaction(ctx, None, ch, confirmed=True, tx_id=payload["tx_id"]))
+
+    if kind == "extra_alloc":
+        alloc = parse_alloc(text)
+        if alloc is None:
+            return PendingOutcome(False, dropped=True)
+        return PendingOutcome(True, "extra_alloc", set_extra_alloc(ctx, payload["tx_ids"], alloc))
+
+    return PendingOutcome(False)

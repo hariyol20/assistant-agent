@@ -32,6 +32,13 @@ class Settings(BaseSettings):
     cron_secret: SecretStr = SecretStr("")
     public_base_url: str = ""
 
+    # LLM (Sprint 1). groq | gemini | none. Tanpa key = bot jalan dengan pengenal pola kode.
+    llm_provider: str = "groq"
+    llm_model: str = ""  # kosong = bawaan provider (app/llm/__init__.py)
+    groq_api_key: SecretStr = SecretStr("")
+    gemini_api_key: SecretStr = SecretStr("")
+    llm_timeout_seconds: float = 15.0
+
     @field_validator("owner_telegram_id", "public_base_url", mode="before")
     @classmethod
     def _strip(cls, value: object) -> str:
@@ -49,6 +56,8 @@ class Settings(BaseSettings):
             self.telegram_bot_token.get_secret_value(),
             self.telegram_webhook_secret.get_secret_value(),
             self.cron_secret.get_secret_value(),
+            self.groq_api_key.get_secret_value(),
+            self.gemini_api_key.get_secret_value(),
         ]
         for url in values[:2]:
             password = _password_of(url)

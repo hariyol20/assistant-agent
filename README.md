@@ -1,7 +1,7 @@
 # assistant-agent
 
 Bot Telegram asisten pribadi (FastAPI di Vercel Hobby + Neon Postgres).
-Status: **Sprint 0** (echo + fondasi). Konteks lengkap: [docs/HANDOFF.md](docs/HANDOFF.md).
+Status: **Sprint 1** (keuangan + siklus minimal, LLM Groq). Sprint 0 (fondasi) selesai 3 Des 2026. Konteks lengkap: [docs/HANDOFF.md](docs/HANDOFF.md).
 
 ## Struktur
 
@@ -9,10 +9,18 @@ Status: **Sprint 0** (echo + fondasi). Konteks lengkap: [docs/HANDOFF.md](docs/H
 app/main.py              entrypoint Vercel (variabel `app`): /health, /webhook/telegram, /internal/tick
 app/config.py            env / .env (rahasia = SecretStr)
 app/db.py                engine NullPool lewat pooler Neon, insert_ignore (ON CONFLICT DO NOTHING)
-app/models.py            message_log, tick_log, error_log
+app/models.py            message_log, tick_log, error_log + keuangan (categories, budget_cycles,
+                         cycle_budgets, transactions, settings, action_log)
 app/errors.py            log_error -> tabel error_log (rahasia disensor)
 app/messaging/           adapter kanal: base (abstrak), telegram (lengkap), whatsapp (kerangka TODO)
-app/core/handler.py      logika inti pesan (Sprint 0: echo)
+app/core/handler.py      logika inti pesan: idempotensi, whitelist, lalu agent
+app/core/agent.py        agent keuangan: pertanyaan tertunda -> undo -> LLM pilih tool -> cadangan pola
+                         kode; output LLM divalidasi (nominal/tanggal harus ada di pesan)
+app/finance/parsing.py   parser nominal/tanggal/item + tebak kategori (KODE, ada unit test)
+app/finance/cycle.py     panjang siklus asli dan jatah harian (fungsi murni)
+app/finance/service.py   tool: catat, edit/hapus (soft delete), undo via action_log, rekap, status, anggaran
+app/finance/seed.py      kategori dan settings awal (sama dengan migrasi 0002)
+app/llm/                 antarmuka provider LLM: Groq (OpenAI-compatible) dan Gemini, dipilih lewat env
 app/core/jobs.py         job terjadwal berbasis "jatuh tempo" (Sprint 0: kosong)
 alembic/                 migrasi skema
 scripts/set_webhook.py   setWebhook / deleteWebhook + getWebhookInfo
@@ -78,8 +86,10 @@ python -m venv .venv
 ```powershell
 .\.venv\Scripts\python.exe -m pytest
 ```
-Baris `[tes] database: postgres-dev` berarti tes berjalan di branch dev. Kalau tertulis
-`sqlite-fallback`, berarti `TEST_DATABASE_URL` belum terisi.
+Baris `[tes] database: postgres-dev` berarti tes berjalan di branch dev. Tanpa
+`TEST_DATABASE_URL`, tes database di-skip (cadangan SQLite dihapus di Sprint 1). Tes memeriksa
+revisi Alembic dev sama dengan head; kalau belum, jalankan migrasi dev dulu. Dari laptop tes
+makan waktu ~10 menit karena tiap query bolak-balik ke Neon di Ohio (~300 ms).
 
 ### 4. Migrasi produksi (sekali)
 
@@ -134,7 +144,7 @@ Hasil yang benar: `url` terisi, `last_error_message` berisi `-`. Kalau muncul 40
 1. Kirim pesan apa saja ke bot. Bot akan membalas `ID kamu: 123...`.
 2. Vercel -> Environment Variables -> isi `OWNER_TELEGRAM_ID` dengan angka itu.
 3. **Deployments -> Redeploy**. Env baru hanya berlaku setelah redeploy.
-4. Kirim `halo`. Bot harus membalas `echo: halo`.
+4. Kirim `halo`. (Sprint 0: `echo: halo`. Sejak Sprint 1 bot membalas bantuan atau obrolan.)
 
 ### 9. Jadwal
 
@@ -145,6 +155,28 @@ harus redeploy.
 
 Cadangan kalau Schedules bermasalah: pakai pemicu eksternal yang mengirim
 `POST https://<domain>/internal/tick` dengan header `Authorization: Bearer <CRON_SECRET>`.
+
+## Sprint 1: keuangan
+
+LLM: **Groq** (gratis). Alasan (cek dokumen resmi 3 Des 2026): Groq Services Agreement 4.2
+melarang memakai input/output untuk training; default tidak disimpan, kecuali log
+reliabilitas/abuse sampai 30 hari. Gemini tier gratis memakai data untuk mengembangkan produk,
+bisa dibaca reviewer manusia, dan meminta tidak mengirim info pribadi. Yang dikirim ke LLM hanya
+teks pesan + daftar kategori. Kuota gratis Groq yang berlaku: console.groq.com -> Settings -> Limits.
+
+Pasang (sekali):
+1. console.groq.com -> API Keys -> Create. Isi `GROQ_API_KEY` di `.env` dan di Vercel
+   (Environment Variables), lalu **Redeploy**. Tanpa key, bot tetap jalan dengan pengenal pola kode.
+2. Migrasi produksi: `.\.venv\Scripts\python.exe -m alembic upgrade head` (revisi `0002_sprint1`).
+
+Yang dikerjakan kode (bukan LLM): nominal dan tanggal diparse kode, dan nominal dari LLM harus ada
+di pesan; nominal > Rp5 juta minta konfirmasi; "kiriman" bertanya "Mulai siklus baru hari ini?";
+jatah harian = sisa anggaran fleksibel / sisa hari siklus asli (Kos, Tabungan, Listrik, Cadangan
+tidak masuk); transaksi tidak pernah dihapus permanen; "undo" membatalkan satu pesan utuh.
+
+Contoh untuk dicoba di Telegram: `makan siang 25rb, kopi 18k, parkir 2000` ·
+`yang kopi tadi salah, harusnya 15rb` · `undo` · `kiriman masuk 5.729.000` lalu `ya` ·
+`sisa jatah harian berapa?` · `bulan ini paling banyak habis buat apa?`
 
 ## Cek Definition of Done Sprint 0
 

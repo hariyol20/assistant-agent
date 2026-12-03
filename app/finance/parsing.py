@@ -1,0 +1,336 @@
+"""Parsing nominal, tanggal, dan item transaksi dengan KODE (bukan LLM).
+
+LLM hanya boleh menyalin potongan teks ("25rb", "kemarin"); angka dan tanggal
+akhirnya selalu dihitung di sini, dan nominal dari LLM harus cocok dengan salah
+satu nominal yang benar-benar ada di pesan pengguna.
+"""
+
+import calendar
+import re
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from decimal import Decimal, InvalidOperation
+
+# --- Nominal ----------------------------------------------------------------------
+
+_MULTIPLIER = {"": 1, "rb": 1000, "ribu": 1000, "k": 1000, "jt": 1_000_000, "juta": 1_000_000}
+
+_AMOUNT_RE = re.compile(
+    r"""
+    (?<![\w.,])                       # tidak menempel ke kata/angka lain
+    (?P<rp>rp\.?\s*)?
+    (?P<num>\d+(?:[.,]\d+)*)
+    (?:\s*(?P<suf>ribu|rb|k|juta|jt)(?![a-z]))?
+    (?![\w])
+    """,
+    re.IGNORECASE | re.VERBOSE,
+)
+# Angka polos (tanpa Rp/akhiran) di bawah ini dianggap bukan uang ("2 porsi", "jam 10").
+MIN_PLAIN_AMOUNT = 100
+
+
+def _number_value(num: str, suffix: str) -> Decimal | None:
+    """Ubah teks angka gaya Indonesia menjadi Decimal (belum dikali akhiran)."""
+    if num.isdigit():
+        return Decimal(num)
+    if suffix:
+        # Dengan akhiran: koma selalu desimal ("2,5jt"); titik desimal kecuali
+        # pola ribuan persis ("1.500rb" = 1.500 ribu).
+        if re.fullmatch(r"\d+,\d+", num):
+            return Decimal(num.replace(",", "."))
+        if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", num):
+            return Decimal(num.replace(".", ""))
+        if re.fullmatch(r"\d+\.\d+", num):
+            return Decimal(num)
+        return None
+    # Tanpa akhiran: titik = pemisah ribuan ("5.729.000"), koma 3 digit = gaya Inggris
+    # ("15,000"), ",00" di ujung = sen nol ("15.000,00").
+    if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", num):
+        return Decimal(num.replace(".", ""))
+    if re.fullmatch(r"\d{1,3}(?:,\d{3})+", num):
+        return Decimal(num.replace(",", ""))
+    m = re.fullmatch(r"(\d{1,3}(?:\.\d{3})*|\d+),(\d{1,2})", num)
+    if m:
+        return Decimal(m.group(1).replace(".", "") + "." + m.group(2))
+    return None
+
+
+def _match_value(m: re.Match[str]) -> int | None:
+    suffix = (m.group("suf") or "").lower()
+    value = _number_value(m.group("num"), suffix)
+    if value is None:
+        return None
+    try:
+        total = value * _MULTIPLIER[suffix]
+    except InvalidOperation:  # pragma: no cover
+        return None
+    if total != total.to_integral_value() or total <= 0:
+        return None
+    result = int(total)
+    if not suffix and not m.group("rp") and result < MIN_PLAIN_AMOUNT:
+        return None
+    return result
+
+
+@dataclass(frozen=True)
+class AmountToken:
+    start: int
+    end: int
+    value: int
+    text: str
+
+
+def find_amounts(text: str) -> list[AmountToken]:
+    """Semua nominal di teks, berurutan."""
+    found = []
+    for m in _AMOUNT_RE.finditer(text):
+        value = _match_value(m)
+        if value is not None:
+            found.append(AmountToken(m.start(), m.end(), value, m.group(0).strip()))
+    return found
+
+
+def parse_amount(text: str | None) -> int | None:
+    """Teks yang isinya satu nominal ("25rb", "Rp 15.000") -> rupiah. Selain itu None."""
+    if not text:
+        return None
+    s = text.strip()
+    tokens = find_amounts(s)
+    if len(tokens) != 1:
+        return None
+    t = tokens[0]
+    if s[: t.start].strip() or s[t.end :].strip(" .,"):
+        return None
+    return t.value
+
+
+# --- Tanggal ----------------------------------------------------------------------
+
+_RELATIVE_DAYS = [
+    (r"kemar[ie]n\s+lusa", -2),
+    (r"kemar[ie]n|kmrn|kmarin|kmren", -1),
+    (r"hari\s+ini|tadi|barusan|td", 0),
+    (r"besok|bsk|esok", 1),
+    (r"lusa", 2),
+]
+_DATE_RE = re.compile(
+    r"(?<![\w-])(?:"
+    + "|".join(f"(?P<r{i}>{p})" for i, (p, _) in enumerate(_RELATIVE_DAYS))
+    + r"|(?:tgl|tanggal)\.?\s*(?P<day>\d{1,2})"
+    + r"|(?P<iso>\d{4}-\d{2}-\d{2})"
+    + r")(?![\w-])",
+    re.IGNORECASE,
+)
+
+
+def _shift_month(d: date, months: int) -> tuple[int, int]:
+    idx = d.year * 12 + (d.month - 1) + months
+    return idx // 12, idx % 12 + 1
+
+
+@dataclass(frozen=True)
+class DateToken:
+    start: int
+    end: int
+    value: date
+
+
+def find_dates(text: str, today: date, prefer_past: bool = True) -> list[DateToken]:
+    """Semua ungkapan tanggal di teks. "tgl 5" = tanggal 5 bulan ini; jika prefer_past
+    dan tanggal itu belum lewat, pakai bulan lalu (untuk mencatat pengeluaran)."""
+    out = []
+    for m in _DATE_RE.finditer(text):
+        value: date | None = None
+        if m.group("iso"):
+            try:
+                value = date.fromisoformat(m.group("iso"))
+            except ValueError:
+                value = None
+        elif m.group("day"):
+            day = int(m.group("day"))
+            year, month = today.year, today.month
+            if prefer_past and day > today.day:
+                year, month = _shift_month(today, -1)
+            if 1 <= day <= calendar.monthrange(year, month)[1]:
+                value = date(year, month, day)
+        else:
+            for i, (_, offset) in enumerate(_RELATIVE_DAYS):
+                if m.group(f"r{i}"):
+                    value = today + timedelta(days=offset)
+                    break
+        if value is not None:
+            out.append(DateToken(m.start(), m.end(), value))
+    return out
+
+
+def parse_date(text: str | None, today: date, prefer_past: bool = True) -> date | None:
+    """Tanggal pertama di teks ("kemarin", "tadi", "lusa", "tgl 5", "2026-12-01")."""
+    if not text:
+        return None
+    found = find_dates(text, today, prefer_past)
+    return found[0].value if found else None
+
+
+# --- Ya / tidak ------------------------------------------------------------------
+
+_YES = {
+    "ya", "y", "iya", "iy", "yes", "yup", "ok", "oke", "okay", "okey", "gas", "lanjut",
+    "betul", "bener", "benar", "boleh", "sip", "siap", "yoi", "mulai", "yaudah", "ya udah",
+    "ya mulai", "iya mulai", "mulai aja", "ya catat", "yakin", "ya yakin", "iya yakin",
+}
+_NO = {
+    "tidak", "tdk", "gak", "ga", "nggak", "ngga", "enggak", "engga", "no", "nope", "batal",
+    "batalin", "jangan", "cancel", "gajadi", "ga jadi", "gak jadi", "nggak jadi", "enggak jadi",
+}
+_RECORD_ONLY = {"catat aja", "catat saja", "catat doang", "catat", "catet aja", "catat aja ya"}
+_UNDO = {"undo", "batalkan", "batalin yang tadi", "urungkan", "undo dong", "undo ya"}
+
+
+def normalize(text: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^\w\s,.]", " ", text.lower())).strip(" .,")
+
+
+def yes_no(text: str) -> str | None:
+    """'yes' | 'no' | 'record_only' | None."""
+    t = normalize(text)
+    if t in _RECORD_ONLY:
+        return "record_only"
+    if t in _YES:
+        return "yes"
+    if t in _NO:
+        return "no"
+    return None
+
+
+def is_undo(text: str) -> bool:
+    return normalize(text) in _UNDO
+
+
+# --- Kategori otomatis (cadangan bila LLM tidak dipakai/gagal) ------------------
+
+CATEGORY_KEYWORDS: dict[str, list[str]] = {
+    "Makan & Minum": [
+        "makan", "sarapan", "makan siang", "makan malam", "kopi", "teh", "es", "minum", "bakso",
+        "nasi", "ayam", "mie", "mi", "soto", "sate", "gorengan", "jajan", "snack", "roti",
+        "gofood", "grabfood", "shopeefood", "warteg", "padang", "galon", "aqua", "boba",
+        "martabak", "seblak", "cilok", "buah", "sayur", "indomie", "susu", "lauk", "geprek",
+        "pecel", "burger", "pizza", "kfc", "mcd", "warkop", "cemilan",
+    ],
+    "Transport": [
+        "parkir", "grab", "gojek", "ojol", "ojek", "bensin", "bbm", "pertalite", "pertamax",
+        "angkot", "bus", "krl", "kereta", "transjakarta", "mrt", "lrt", "tol", "taksi",
+        "maxim", "travel", "servis motor", "ban", "tiket",
+    ],
+    "Pulsa & Internet": ["pulsa", "kuota", "paket data", "internet", "wifi", "indihome"],
+    "Listrik": ["listrik", "token listrik", "token", "pln"],
+    "Kebutuhan Harian": [
+        "sabun", "sampo", "shampo", "odol", "pasta gigi", "laundry", "deterjen", "detergen",
+        "tisu", "tissue", "sikat", "alat mandi", "perlengkapan", "pembalut", "sandal", "gas",
+    ],
+    "Kesehatan": ["obat", "apotek", "dokter", "klinik", "vitamin", "masker", "bpjs"],
+    "Hiburan & Sosial": [
+        "nonton", "bioskop", "netflix", "spotify", "game", "kondangan", "nongkrong", "traktir",
+        "kado", "hadiah", "youtube", "karaoke", "patungan",
+    ],
+    "Karier & Belajar": [
+        "kursus", "buku", "cetak cv", "print", "fotokopi", "sertifikasi", "udemy", "coursera",
+        "seminar", "webinar", "les",
+    ],
+    "Kos & Tempat Tinggal": ["kos", "kost", "sewa kamar", "bayar kos"],
+    "Tabungan": ["nabung", "tabung", "tabungan", "reksadana", "investasi"],
+}
+DEFAULT_CATEGORY = "Cadangan"
+
+
+def guess_category(description: str) -> str | None:
+    """Kategori dari kata kunci; frasa terpanjang menang. None jika tidak ada."""
+    t = normalize(description)
+    best: tuple[int, str] | None = None
+    for category, words in CATEGORY_KEYWORDS.items():
+        for w in words:
+            if re.search(rf"(?<!\w){re.escape(w)}(?!\w)", t) and (best is None or len(w) > best[0]):
+                best = (len(w), category)
+    return best[1] if best else None
+
+
+# --- Pemasukan --------------------------------------------------------------------
+
+_INCOME_RE = re.compile(
+    r"(?<!\w)(kiriman|transferan|uang bulanan|bulanan|gaji|gajian|pemasukan|dapet|dapat|"
+    r"terima|fee|honor|bonus|thr|cair)(?!\w)",
+    re.IGNORECASE,
+)
+_BASE_INCOME_RE = re.compile(r"(?<!\w)(kiriman|uang bulanan|bulanan|transferan ortu)(?!\w)", re.I)
+
+
+def looks_like_income(text: str) -> bool:
+    """Heuristik cadangan (tanpa LLM): "kiriman masuk 5.729.000", "dapet fee 500rb"."""
+    if _INCOME_RE.search(text):
+        return True
+    return bool(re.search(r"(?<!\w)masuk(?!\w)", text, re.I)) and guess_category(text) is None
+
+
+def looks_like_base_income(text: str) -> bool:
+    return bool(_BASE_INCOME_RE.search(text))
+
+
+# --- Memecah pesan menjadi item ---------------------------------------------------
+
+# Pemisah item: titik koma, baris baru, koma yang tidak di antara dua angka, "dan"/"sama"/"+".
+_SPLIT_RE = re.compile(r"[;\n]|(?<!\d),|,(?!\d)|\s+(?:dan|sama|terus|\+)\s+", re.IGNORECASE)
+_FILLER_RE = re.compile(
+    r"^(?:(?:tadi|td|habis|abis|barusan|buat|untuk|utk|beli|aku|saya|gue|gw|udah|sudah)\s+)+",
+    re.IGNORECASE,
+)
+
+
+@dataclass
+class ParsedItem:
+    description: str
+    amount: int | None
+    amount_text: str | None
+    tx_date: date
+    has_own_date: bool = False
+    extra_amounts: list[int] = field(default_factory=list)
+
+
+def clean_description(text: str) -> str:
+    t = re.sub(r"\s+", " ", text).strip(" ,.:-=")
+    t = _FILLER_RE.sub("", t).strip(" ,.:-=")
+    return (t[:1].upper() + t[1:])[:100] if t else ""
+
+
+def parse_items(text: str, today: date) -> list[ParsedItem]:
+    """Pecah "makan siang 25rb, kopi 18k, parkir 2000" menjadi item transaksi."""
+    message_dates = find_dates(text, today)
+    default_date = message_dates[0].value if len(message_dates) == 1 else today
+    items: list[ParsedItem] = []
+    for segment in _SPLIT_RE.split(text):
+        if not segment or not segment.strip():
+            continue
+        amounts = find_amounts(segment)
+        dates = find_dates(segment, today)
+        desc = segment
+        # Buang nominal dan ungkapan tanggal dari deskripsi (dari belakang agar indeks aman).
+        spans = sorted([(a.start, a.end) for a in amounts] + [(d.start, d.end) for d in dates], reverse=True)
+        for start, end in spans:
+            desc = desc[:start] + " " + desc[end:]
+        desc = clean_description(desc)
+        if not desc and not amounts:
+            continue
+        if not desc and amounts and items and items[-1].amount is None:
+            # "makan siang, 25rb" -> nominal milik item sebelumnya.
+            items[-1].amount, items[-1].amount_text = amounts[-1].value, amounts[-1].text
+            continue
+        main = amounts[-1] if amounts else None
+        items.append(
+            ParsedItem(
+                description=desc or "Pengeluaran",
+                amount=main.value if main else None,
+                amount_text=main.text if main else None,
+                tx_date=dates[0].value if dates else default_date,
+                has_own_date=bool(dates),
+                extra_amounts=[a.value for a in amounts[:-1]],
+            )
+        )
+    return items

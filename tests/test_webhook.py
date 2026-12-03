@@ -1,6 +1,7 @@
 from sqlalchemy import func, select
 
-from app.core.handler import REPLY_UNSUPPORTED
+from app.core.agent import HELP
+from app.core.handler import REPLY_ERROR, REPLY_UNSUPPORTED
 from app.models import ErrorLog, MessageLog
 from tests.conftest import BOT_TOKEN, OWNER_ID, post_update, tg_update
 
@@ -12,10 +13,10 @@ def count(session_factory, model, *where) -> int:
 
 # --- secret webhook ---------------------------------------------------------
 
-def test_secret_benar_dibalas_echo(client, fake_tg):
+def test_secret_benar_dibalas(client, fake_tg):
     r = post_update(client, tg_update(1, "halo"))
     assert r.status_code == 200
-    assert fake_tg.texts() == ["echo: halo"]
+    assert fake_tg.texts() == [HELP]  # tanpa LLM: "halo" dijawab bantuan
     assert fake_tg.sent[0]["chat_id"] == str(OWNER_ID)
 
 
@@ -69,7 +70,7 @@ def test_pesan_non_teks_belum_didukung(client, fake_tg):
 def test_update_duplikat_diproses_sekali(client, fake_tg, session_factory):
     post_update(client, tg_update(42, "halo"))
     post_update(client, tg_update(42, "halo"))
-    assert fake_tg.texts() == ["echo: halo"]
+    assert fake_tg.texts() == [HELP]
     assert count(session_factory, MessageLog, MessageLog.direction == "in") == 1
     assert count(session_factory, MessageLog, MessageLog.direction == "out") == 1
 
@@ -86,13 +87,18 @@ def test_update_tanpa_message_diabaikan(client, fake_tg):
 
 # --- pemecahan & 429 --------------------------------------------------------
 
-def test_pesan_panjang_dipecah(client, fake_tg):
-    text = "a" * 5000
-    post_update(client, tg_update(1, text))
-    parts = fake_tg.texts()
-    assert len(parts) == 2
-    assert all(len(p) <= 4096 for p in parts)
-    assert "".join(parts) == "echo: " + text
+def test_balasan_panjang_dipecah(make_client, fake_tg, fake_llm):
+    client = make_client(use_llm=True)
+    fake_llm.push_calls(text="b" * 5000)  # teks LLM dipotong 1500 karakter
+    post_update(client, tg_update(1, "a" * 5000))
+    assert fake_tg.texts() == ["b" * 1500]
+    from app.main import get_adapter
+    from app.main import app as fastapi_app
+
+    adapter = fastapi_app.dependency_overrides[get_adapter]()
+    adapter.send_text("1", "c" * 5000)
+    parts = fake_tg.texts()[1:]
+    assert [len(p) for p in parts] == [4096, 904]
 
 
 def test_429_dicoba_ulang_sekali(client, fake_tg):
@@ -101,7 +107,7 @@ def test_429_dicoba_ulang_sekali(client, fake_tg):
     )
     post_update(client, tg_update(1, "halo"))
     assert fake_tg.sleeps == [2.0]
-    assert fake_tg.texts() == ["echo: halo"]
+    assert fake_tg.texts() == [HELP]
 
 
 # --- error_log --------------------------------------------------------------
@@ -131,3 +137,27 @@ def test_body_bukan_json_dicatat(client, session_factory):
 
 def test_health(client):
     assert client.get("/health").json() == {"status": "ok"}
+
+
+# --- Sprint 1 lewat webhook -------------------------------------------------------
+
+def test_catat_pengeluaran_lewat_webhook(client, fake_tg, session_factory):
+    post_update(client, tg_update(1, "makan siang 25rb, kopi 18k, parkir 2000"))
+    reply = fake_tg.texts()[0]
+    assert "Rp25.000" in reply and "Rp18.000" in reply and "Rp2.000" in reply
+    with session_factory() as s:
+        intent = s.get(MessageLog, ("telegram", "1")).intent
+    assert intent == "add_transactions"
+
+
+def test_error_agent_tetap_dibalas_dan_dicatat(client, fake_tg, session_factory, monkeypatch):
+    import app.core.handler as handler
+
+    def boom(*a, **k):
+        raise RuntimeError("db putus")
+
+    monkeypatch.setattr(handler, "respond", boom)
+    assert post_update(client, tg_update(1, "kopi 10rb")).status_code == 200
+    assert fake_tg.texts() == [REPLY_ERROR]
+    with session_factory() as s:
+        assert s.scalars(select(ErrorLog.where_)).all() == ["agent"]

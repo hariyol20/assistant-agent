@@ -17,7 +17,11 @@ docs/HANDOFF.md. Kalau ada yang bertentangan, HANDOFF menang atas PRD v0.3.
 - Semua job terjadwal idempoten dan berbasis "jatuh tempo" (app/core/jobs.py).
 - Logika inti hanya memakai IncomingMessage dan send_text (app/messaging/base.py).
 - Webhook selalu membalas 200 (error dicatat ke error_log). Tick yang error membalas 500.
-- Parsing nominal/tanggal dikerjakan KODE dengan unit test, bukan LLM.
-- Tes: `.\.venv\Scripts\python.exe -m pytest`, berjalan di branch Neon dev (TEST_DATABASE_URL).
-  Jangan pernah menjalankannya terhadap produksi.
+- Parsing nominal/tanggal dikerjakan KODE dengan unit test, bukan LLM. Output LLM divalidasi
+  (app/core/agent.py): nominal harus ada di pesan, tanggal dari ungkapan di pesan, kategori dari DB.
+- LLM: Groq (OpenAI-compatible) lewat app/llm/; provider bisa diganti via LLM_PROVIDER.
+  Kirim ke LLM hanya teks pesan; jangan kirim riwayat atau data dari database.
+- Setiap perubahan data dicatat di action_log (undo per pesan); transaksi hanya soft delete.
+- Tes: `.\.venv\Scripts\python.exe -m pytest`, berjalan di branch Neon dev (TEST_DATABASE_URL,
+  skema dari migrasi: migrasi dev dulu). Tanpa cadangan SQLite. Jangan pernah terhadap produksi.
 - Migrasi: `alembic -x target=dev upgrade head` (dev) atau `alembic upgrade head` (produksi).

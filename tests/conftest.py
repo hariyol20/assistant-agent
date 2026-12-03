@@ -1,71 +1,155 @@
 """Fixture tes.
 
-Database tes: TEST_DATABASE_URL (branch Neon "dev") dari env atau .env.
-Jika kosong, tes memakai SQLite in-memory sebagai cadangan agar bisa jalan
-tanpa jaringan; hasil yang sah untuk Postgres tetap dari branch "dev".
-Tes TIDAK PERNAH memakai DATABASE_URL (produksi).
+Database tes: TEST_DATABASE_URL (branch Neon "dev") dari env atau .env, dengan
+skema dari migrasi Alembic (`alembic -x target=dev upgrade head`). Tanpa
+TEST_DATABASE_URL, tes yang butuh database di-skip (tidak ada lagi cadangan
+SQLite: SQLite menyembunyikan bug Postgres). Tes TIDAK PERNAH memakai
+DATABASE_URL (produksi).
 """
 
 import json
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime
+from itertools import count
 from typing import Any
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, delete
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
-from sqlalchemy.pool import StaticPool
 
 from app.config import Settings, get_settings
 from app.db import get_session_factory, normalize_db_url
-from app.main import app, get_adapter
+from app.finance.seed import seed_defaults
+from app.llm.base import LLMError, LLMProvider, LLMResult, ToolCall, ToolSpec
+from app.main import app, get_adapter, get_llm
 from app.messaging.telegram import TelegramAdapter
-from app.models import Base, ErrorLog, MessageLog, TickLog
 
 OWNER_ID = 111
 BOT_TOKEN = "123456:TEST_TOKEN_abcdef"
 WEBHOOK_SECRET = "webhook_SECRET-123"
 CRON_SECRET = "cron_secret_1234567890"
 
+# Semua tabel yang dikosongkan sebelum dan sesudah tiap tes yang memakai database.
+TABLES = [
+    "message_log", "tick_log", "error_log", "action_log", "transactions",
+    "cycle_budgets", "budget_cycles", "categories", "settings",
+]
+DB_FIXTURES = {"session_factory", "client", "make_client", "talk"}
 
-def _test_db_url() -> tuple[str, str]:
+
+def _test_db_url() -> str:
     env = Settings()  # membaca env + .env
     url = env.test_database_url.get_secret_value()
     prod = env.database_url.get_secret_value()
     if url and prod and normalize_db_url(url) == normalize_db_url(prod):
         pytest.exit("TEST_DATABASE_URL sama dengan DATABASE_URL (produksi). Tes dibatalkan.", 2)
-    return (normalize_db_url(url), "postgres-dev") if url else ("sqlite://", "sqlite-fallback")
+    return normalize_db_url(url) if url else ""
+
+
+def _alembic_head() -> str:
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    from app.config import PROJECT_ROOT
+
+    return ScriptDirectory.from_config(Config(str(PROJECT_ROOT / "alembic.ini"))).get_current_head()
 
 
 @pytest.fixture(scope="session")
 def session_factory() -> Iterator[sessionmaker[Session]]:
-    url, kind = _test_db_url()
-    if kind == "sqlite-fallback":
-        engine = create_engine(
-            url, poolclass=StaticPool, connect_args={"check_same_thread": False}
-        )
-    else:
-        # Pool biasa (bukan NullPool produksi) agar tes tidak membuka koneksi TLS
-        # baru ke Neon untuk setiap query.
-        engine = create_engine(url, pool_size=2, pool_pre_ping=True, hide_parameters=True)
-    print(f"\n[tes] database: {kind}")
-    Base.metadata.create_all(engine)
+    url = _test_db_url()
+    if not url:
+        pytest.skip("TEST_DATABASE_URL kosong: tes database butuh branch Neon dev")
+    # Pool biasa (bukan NullPool produksi) agar tes tidak membuka koneksi TLS baru tiap query.
+    engine = create_engine(url, pool_size=2, hide_parameters=True)
+    with engine.connect() as conn:
+        version = conn.scalar(text("select version_num from alembic_version"))
+    head = _alembic_head()
+    if version != head:
+        pytest.exit(f"DB dev di revisi {version}, head {head}. Jalankan: alembic -x target=dev upgrade head", 2)
+    print("\n[tes] database: postgres-dev")
     yield sessionmaker(bind=engine, expire_on_commit=False)
     engine.dispose()
 
 
 @pytest.fixture(autouse=True)
-def _clean_tables(session_factory: sessionmaker[Session]) -> Iterator[None]:
-    def wipe() -> None:
-        with session_factory() as s:
-            for model in (MessageLog, TickLog, ErrorLog):
-                s.execute(delete(model))
+def _clean_tables(request: pytest.FixtureRequest) -> Iterator[None]:
+    if not DB_FIXTURES & set(request.fixturenames):
+        yield
+        return
+    factory: sessionmaker[Session] = request.getfixturevalue("session_factory")
+
+    def reset() -> None:
+        with factory() as s:
+            s.execute(text(f"TRUNCATE {', '.join(TABLES)} RESTART IDENTITY CASCADE"))
+            seed_defaults(s)
             s.commit()
 
-    wipe()
+    reset()  # cukup sebelum tes: sisa data di branch dev tidak masalah
     yield
-    wipe()
+
+
+class FakeLLM(LLMProvider):
+    """LLM tiruan: antrean hasil (LLMResult atau exception) per panggilan."""
+
+    name = "fake"
+
+    def __init__(self) -> None:
+        self.queue: list[LLMResult | Exception] = []
+        self.prompts: list[str] = []
+
+    def push_calls(self, *calls: tuple[str, dict[str, Any]], text: str | None = None) -> None:
+        self.queue.append(LLMResult([ToolCall(n, a) for n, a in calls], text))
+
+    def complete(self, system: str, user_text: str, tools: list[ToolSpec]) -> LLMResult:
+        self.prompts.append(user_text)
+        if not self.queue:
+            raise LLMError("fake: antrean kosong")
+        item = self.queue.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+
+@pytest.fixture
+def fake_llm() -> FakeLLM:
+    return FakeLLM()
+
+
+# 17 Des 2026 10.00 WIB: awal siklus biasa (17 Des - 16 Jan = 31 hari).
+DEFAULT_NOW = datetime(2026, 12, 17, 3, 0, tzinfo=UTC)
+
+
+class Talk:
+    """Kirim teks langsung ke agent (tanpa HTTP) dengan jam yang bisa diatur."""
+
+    def __init__(self, factory: sessionmaker[Session], llm: LLMProvider | None) -> None:
+        self.factory = factory
+        self.llm = llm
+        self.now = DEFAULT_NOW
+        self.settings = Settings(_env_file=None, database_url="", test_database_url="")
+        self._ids = count(1000)
+        self.intents: list[str] = []
+
+    def __call__(self, text: str) -> str:
+        from app.core.agent import respond
+
+        intent, reply = respond(self.factory, self.settings, str(next(self._ids)), text, self.llm, self.now)
+        self.intents.append(intent)
+        return reply
+
+
+@pytest.fixture
+def talk(session_factory: sessionmaker[Session]) -> Talk:
+    return Talk(session_factory, None)
+
+
+@pytest.fixture
+def talk_llm(session_factory: sessionmaker[Session], fake_llm: FakeLLM, talk: Talk) -> Talk:
+    talk.llm = fake_llm
+    return talk
 
 
 class FakeTelegram:
@@ -96,9 +180,9 @@ def fake_tg() -> FakeTelegram:
 
 @pytest.fixture
 def make_client(
-    session_factory: sessionmaker[Session], fake_tg: FakeTelegram
+    session_factory: sessionmaker[Session], fake_tg: FakeTelegram, fake_llm: FakeLLM
 ) -> Iterator[Callable[..., TestClient]]:
-    def factory(**overrides: Any) -> TestClient:
+    def factory(use_llm: bool = False, **overrides: Any) -> TestClient:
         values: dict[str, Any] = {
             "telegram_bot_token": BOT_TOKEN,
             "telegram_webhook_secret": WEBHOOK_SECRET,
@@ -118,6 +202,7 @@ def make_client(
         app.dependency_overrides[get_settings] = lambda: settings
         app.dependency_overrides[get_adapter] = lambda: adapter
         app.dependency_overrides[get_session_factory] = lambda: (lambda: session_factory)
+        app.dependency_overrides[get_llm] = lambda: (fake_llm if use_llm else None)
         return TestClient(app)
 
     yield factory

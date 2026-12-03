@@ -25,6 +25,8 @@ from app.core.handler import handle_incoming  # noqa: E402
 from app.core.jobs import run_due_jobs  # noqa: E402
 from app.db import SessionFactory, get_session_factory  # noqa: E402
 from app.errors import log_error, resolve_factory  # noqa: E402
+from app.llm import build_llm  # noqa: E402
+from app.llm.base import LLMProvider  # noqa: E402
 from app.messaging.base import MessagingAdapter  # noqa: E402
 from app.messaging.telegram import TelegramAdapter  # noqa: E402
 from app.models import TickLog  # noqa: E402
@@ -38,6 +40,7 @@ log = logging.getLogger("assistant")
 app = FastAPI(title="assistant-agent", docs_url=None, redoc_url=None, openapi_url=None)
 
 _http_client = httpx.Client(timeout=10.0)
+_llm_client = httpx.Client(timeout=get_settings().llm_timeout_seconds)
 
 
 def get_adapter(settings: Settings = Depends(get_settings)) -> MessagingAdapter:
@@ -46,6 +49,11 @@ def get_adapter(settings: Settings = Depends(get_settings)) -> MessagingAdapter:
         settings.telegram_webhook_secret.get_secret_value(),
         client=_http_client,
     )
+
+
+def get_llm(settings: Settings = Depends(get_settings)) -> LLMProvider | None:
+    """None jika LLM_PROVIDER=none atau API key kosong (bot memakai pengenal pola kode)."""
+    return build_llm(settings, client=_llm_client)
 
 
 @app.get("/health")
@@ -59,12 +67,13 @@ async def telegram_webhook(
     settings: Settings = Depends(get_settings),
     adapter: MessagingAdapter = Depends(get_adapter),
     factory_provider: Callable[[], SessionFactory] = Depends(get_session_factory),
+    llm: LLMProvider | None = Depends(get_llm),
 ) -> JSONResponse:
     raw_body = await request.body()
     if not adapter.verify_request(request.headers, raw_body):
         return JSONResponse({"ok": False}, status_code=401)
     # Proses SEBELUM membalas 200: serverless tidak menjamin kerja setelah respons.
-    await run_in_threadpool(_process_update, raw_body, settings, adapter, factory_provider)
+    await run_in_threadpool(_process_update, raw_body, settings, adapter, factory_provider, llm)
     # Selalu 200 agar Telegram tidak mengulang update tanpa henti; error ada di error_log.
     return JSONResponse({"ok": True})
 
@@ -74,6 +83,7 @@ def _process_update(
     settings: Settings,
     adapter: MessagingAdapter,
     factory_provider: Callable[[], SessionFactory],
+    llm: LLMProvider | None = None,
 ) -> None:
     session_factory: SessionFactory | None = None
     update_id = None
@@ -84,7 +94,7 @@ def _process_update(
         update_id = payload.get("update_id")
         session_factory = factory_provider()
         for msg in adapter.parse_incoming(payload):
-            outcome = handle_incoming(session_factory, adapter, settings, msg)
+            outcome = handle_incoming(session_factory, adapter, settings, msg, llm)
             log.info("update %s: %s", msg.msg_id, outcome)
     except Exception as exc:
         log_error(

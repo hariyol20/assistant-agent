@@ -122,7 +122,7 @@ parsing nominal/tanggal divalidasi KODE (bukan LLM) dan selalu ditampilkan ulang
 - Telegram: bot tidak bisa memulai percakapan (pengguna harus Start sekali), batas ~1 pesan/detik/chat, ~4096 karakter/pesan, gratis dalam batas wajar. Tidak ada jendela 24 jam. Chat bot BUKAN end-to-end encrypted: jangan kirim nomor rekening, PIN, OTP, atau data sangat sensitif lewat agent atau ke LLM gratis.
 - Perkiraan kuota Neon (ESTIMASI, verifikasi di dashboard): ~68 tick/hari x ~6 menit aktif x 0,25 CU = ~55 CU-jam/bulan + chat; jika mepet 100, ubah ke tiap 30 menit.
 - Vercel Hobby untuk pemakaian pribadi non-komersial. Cek Deployment Protection jika `getWebhookInfo` menampilkan 401.
-- LLM: BELUM diputuskan (Gemini free vs Groq free). Buat antarmuka provider yang bisa diganti; putuskan di awal Sprint 1. Kirim hanya teks yang perlu; cek ToS soal pemakaian data free tier; buang kontak pribadi dari CV (Sprint 5).
+- LLM: **Groq free** (diputuskan 3 Des 2026, awal Sprint 1; model awal `openai/gpt-oss-20b`, bisa diganti via env). Alasan: Groq tidak memakai input/output untuk training; Gemini free memakai data untuk produk + reviewer manusia. Antarmuka provider di app/llm/. Kirim hanya teks yang perlu; cek ToS soal pemakaian data free tier; buang kontak pribadi dari CV (Sprint 5).
 - Prompt injection: email lowongan diproses lewat panggilan LLM ekstraksi TANPA tool tulis.
 
 ## 6. Fungsional: perubahan dibanding PRD v0.3
@@ -268,7 +268,7 @@ Tes parsing wajib (fungsi kode): 25rb=25000; 20k=20000; 2,5jt=2500000; 1,8jt=180
 - WhatsApp (jika dilanjutkan): https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing
 
 ## 13. Pertanyaan terbuka
-1. LLM utama: Gemini free atau Groq free.
+1. ~~LLM utama: Gemini free atau Groq free.~~ Groq free (3 Des 2026).
 2. Statistika/ML masuk profil CV? (tanya di Sprint 5)
 3. Kalibrasi anggaran 879.000 setelah satu siklus penuh; angka listrik 150.000 masih estimasi.
 4. Gmail: IMAP App Password atau OAuth "In production" (Sprint 5).

@@ -1,14 +1,20 @@
-"""Logika inti pesan masuk. Sprint 0: echo.
+"""Logika inti pesan masuk. Sprint 1: agent keuangan (app/core/agent.py).
 
 Hanya memakai IncomingMessage dan MessagingAdapter.send_text (tanpa detail kanal).
 """
 
+from datetime import UTC, datetime
+
 from app.config import Settings
+from app.core.agent import respond
 from app.db import SessionFactory, insert_ignore
+from app.errors import log_error
+from app.llm.base import LLMProvider
 from app.messaging.base import IncomingMessage, MessagingAdapter
 from app.models import MessageLog
 
 REPLY_UNSUPPORTED = "Maaf, jenis pesan ini belum didukung. Kirim teks aja ya."
+REPLY_ERROR = "Waduh, ada error di sisiku. Nggak ada yang berubah; coba kirim lagi ya."
 
 
 def handle_incoming(
@@ -16,6 +22,8 @@ def handle_incoming(
     adapter: MessagingAdapter,
     settings: Settings,
     msg: IncomingMessage,
+    llm: LLMProvider | None = None,
+    now: datetime | None = None,
 ) -> str:
     """Proses satu pesan. Mengembalikan label hasil (untuk log dan tes)."""
     is_owner = not settings.setup_mode and msg.sender_id == settings.owner_telegram_id
@@ -51,11 +59,17 @@ def handle_incoming(
     if not is_owner:
         return "ignored_sender"
 
-    # 5. Sprint 0: echo.
-    if msg.text is None:
+    # 5. Agent keuangan. Diproses sebelum webhook membalas 200 (serverless).
+    if msg.text is None or not msg.text.strip():
         intent, reply = "unsupported", REPLY_UNSUPPORTED
     else:
-        intent, reply = "echo", f"echo: {msg.text}"
+        try:
+            intent, reply = respond(
+                session_factory, settings, msg.msg_id, msg.text, llm, now or datetime.now(UTC)
+            )
+        except Exception as exc:  # transaksi DB di agent di-rollback; tetap balas pengguna
+            log_error(session_factory, settings, "agent", exc, {"msg_id": msg.msg_id})
+            intent, reply = "error", REPLY_ERROR
     sent_ids = adapter.send_text(msg.chat_id, reply)
 
     with session_factory() as session:

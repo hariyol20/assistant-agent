@@ -1,10 +1,24 @@
 """Model tabel. Sumber kebenaran skema produksi tetap migrasi Alembic
 (alembic/versions); model ini dipakai kode aplikasi dan tes."""
 
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import JSON, BigInteger, DateTime, Integer, Text, func
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    Date,
+    DateTime,
+    ForeignKey,
+    Integer,
+    Numeric,
+    Text,
+    func,
+    true,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -55,3 +69,89 @@ class ErrorLog(Base):
     where_: Mapped[str | None] = mapped_column(Text)
     message: Mapped[str | None] = mapped_column(Text)
     detail_json: Mapped[dict[str, Any] | None] = mapped_column(JsonType)
+
+
+# --- Sprint 1: keuangan (PRD v0.3 bagian 11 + perubahan v0.4 di HANDOFF) ---------
+
+
+class Category(Base):
+    __tablename__ = "categories"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
+    monthly_budget: Mapped[Decimal] = mapped_column(Numeric, nullable=False, server_default="0")
+    kind: Mapped[str] = mapped_column(Text, nullable=False, server_default="variable")  # fixed | variable | saving
+    # Masuk hitungan jatah harian? (Kos, Tabungan, Listrik, Cadangan: tidak.)
+    in_daily_allowance: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=true())
+
+
+class BudgetCycle(Base):
+    __tablename__ = "budget_cycles"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    start_date: Mapped[date] = mapped_column(Date, nullable=False)
+    end_date: Mapped[date | None] = mapped_column(Date)  # null = siklus berjalan
+    income_amount: Mapped[Decimal] = mapped_column(Numeric, server_default="5729000")
+    savings_target_min: Mapped[Decimal] = mapped_column(Numeric, server_default="1800000")
+    savings_target_ideal: Mapped[Decimal] = mapped_column(Numeric, server_default="2000000")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class CycleBudget(Base):
+    """Snapshot anggaran per siklus (agar perbandingan siklus lalu tetap valid)."""
+
+    __tablename__ = "cycle_budgets"
+
+    cycle_id: Mapped[int] = mapped_column(ForeignKey("budget_cycles.id"), primary_key=True)
+    category_id: Mapped[int] = mapped_column(ForeignKey("categories.id"), primary_key=True)
+    amount: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+
+
+class Transaction(Base):
+    __tablename__ = "transactions"
+    __table_args__ = (
+        CheckConstraint("amount > 0", name="transactions_amount_positive"),
+        CheckConstraint("type in ('expense', 'income')", name="transactions_type_valid"),
+    )
+
+    id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
+    type: Mapped[str] = mapped_column(Text, nullable=False, server_default="expense")  # expense | income
+    amount: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    category_id: Mapped[int | None] = mapped_column(ForeignKey("categories.id"))
+    description: Mapped[str | None] = mapped_column(Text)
+    tx_date: Mapped[date] = mapped_column(Date, nullable=False)
+    payment_method: Mapped[str | None] = mapped_column(Text)
+    source_msg_id: Mapped[str | None] = mapped_column(Text)
+    income_kind: Mapped[str | None] = mapped_column(Text)  # base | extra
+    extra_alloc: Mapped[str | None] = mapped_column(Text)  # saving | reserve | spend
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # soft delete
+
+
+class Setting(Base):
+    __tablename__ = "settings"
+
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    value: Mapped[str | None] = mapped_column(Text)
+
+
+class ActionLog(Base):
+    """Undo untuk create/update/delete. Satu pesan = satu grup (source_msg_id)."""
+
+    __tablename__ = "action_log"
+
+    id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
+    entity: Mapped[str] = mapped_column(Text, nullable=False)  # transaction | category | cycle | cycle_budget
+    entity_id: Mapped[int | None] = mapped_column(BigInteger)
+    action: Mapped[str] = mapped_column(Text, nullable=False)  # create | update | delete
+    before_json: Mapped[dict[str, Any] | None] = mapped_column(JsonType)
+    after_json: Mapped[dict[str, Any] | None] = mapped_column(JsonType)
+    source_msg_id: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    undone_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
