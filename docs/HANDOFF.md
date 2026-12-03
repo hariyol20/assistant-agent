@@ -129,7 +129,7 @@ parsing nominal/tanggal divalidasi KODE (bukan LLM) dan selalu ditampilkan ulang
 - F-01: webhook Telegram dengan secret token, whitelist ID Telegram, dedup via update_id.
 - Bagian 6 PRD v0.3 (jendela 24 jam WhatsApp, template, token System User) dihapus. outbound_queue tetap untuk jam tenang dan retry.
 - Pengingat 21.00 tetap sebagai dorongan mencatat (bukan penjaga jendela).
-- Tugas berulang: satu instance per kejadian (series_id).
+- Tugas berulang: satu instance per kejadian (series_id). Implementasi Sprint 2: lihat bagian 11b.
 - Lowongan: dedup URL ternormalisasi + cadangan company|title|location; tanggal email jika posted_at kosong; filter dengan KODE dulu, LLM menilai yang lolos.
 - Metrik "tugas terlewat turun 50%" butuh baseline: catat 1-2 minggu pertama.
 
@@ -257,6 +257,35 @@ Selesai (Definition of Done Sprint 0): (1) "halo" dibalas "echo: halo" <5 detik;
 Tool: add_transactions, edit_transaction, undo_last, get_spending_summary, get_budget_status, set_budget. Alur: konfirmasi tiap tindakan + "undo"; satu pertanyaan klarifikasi jika ambigu; satu pesan boleh banyak transaksi; kategorisasi otomatis.
 Siklus minimal: "kiriman masuk 5.729.000" -> tanya "Mulai siklus baru hari ini?" -> buat budget_cycles + snapshot cycle_budgets -> hitung jatah harian dengan panjang siklus asli.
 Tes parsing wajib (fungsi kode): 25rb=25000; 20k=20000; 2,5jt=2500000; 1,8jt=1800000; 5.729.000=5729000; 18.500=18500; 2000=2000; "Rp 15.000"=15000. Tanggal: hari ini, kemarin, tadi (=hari ini), besok, lusa. Pesan contoh: "makan siang 25rb, kopi 18k, parkir 2000"; "yang kopi tadi salah, harusnya 15rb"; "undo"; "sisa jatah harian berapa?"; "bulan ini paling banyak habis buat apa?".
+
+## 11b. Sprint 2: To-Do & Jadwal (dikerjakan 3 Des 2026)
+- Migrasi `0003_sprint2`: tabel `tasks` (PRD bagian 11) + `series_id` (v0.4) + `source_msg_id`. Satu baris
+  per kejadian; hapus = `status='cancelled'` (soft, bisa di-undo). `due_date` (tanggal WIB) selalu diisi
+  bila ada tanggal; `due_at` (UTC) hanya bila ada jam.
+- Tool: `add_task` (items: title, date_text, time_text, priority, notes, recurrence_text), `list_tasks`
+  (range: today | tomorrow | this_week | next_week | date | open), `update_task` (action: done | reschedule |
+  delete | reopen). Kode: `app/tasks/` (parsing + service), parser tanggal/jam bersama `app/when.py`.
+- Parser KODE (prefer_past=False untuk to-do): "besok sore"=15.00, "lusa jam 9", nama hari = kejadian
+  berikutnya (hari yang sama = pekan depan), "<hari> depan" = hari itu di pekan depan, "minggu depan" =
+  Senin pekan depan, "tgl 5" yang sudah lewat = bulan depan, "jam 3 sore"=15.00, "jam N" tanpa keterangan:
+  1-5 = siang/sore. Jam tanpa tanggal yang sudah lewat = besok. Tanggal/jam selalu ditampilkan ulang.
+- Validasi LLM: date_text/time_text harus menghasilkan tanggal/jam yang ada di pesan; kalau tidak, atau LLM
+  melewatkan item, dipakai pemecah kode (`parse_tasks`). Kegiatan tanpa nominal tidak pernah jadi transaksi;
+  pesan bernominal dengan sinyal to-do kuat ("ingetin bayar kos 1,55jt tgl 20") jadi tugas.
+- Query: "hari ini ngapain aja?" (tugas hari ini + jumlah tugas tanpa tanggal + pengeluaran hari ini bila
+  ada), "minggu ini ada apa?" (per hari, Senin-Minggu, + pengeluaran pekan ini).
+- T-07 (hanya saat ditanya "hari ini"): tugas belum selesai 1-7 hari ke belakang ditawarkan pindah ke hari ini
+  (pending `task_carry`, jawab ya/nggak). Dua tugas cocok saat ubah -> satu pertanyaan bernomor (`task_pick`).
+- Tugas berulang ("tiap Senin", "tiap hari", "tiap tgl 1", "tiap minggu"): dibuat di depan 14 (harian) /
+  8 (mingguan) / 6 (bulanan) kejadian. **Sprint 4: tick harus memperpanjang seri** (buat kejadian berikutnya
+  dari baris terakhir seri bila sisa kejadian open < ambang). "hapus semua olahraga" = hapus seri ke depan.
+- Belum: pengingat proaktif (T-05), ringkasan pagi (T-06) -> Sprint 4. Kolom `remind_before_min` sudah ada.
+- Groq free `openai/gpt-oss-20b` (header 3 Des 2026): 8.000 token/menit, 1.000 permintaan/hari. Satu pesan
+  ~1.750 token (prompt + 9 tool), jadi ~4 pesan/menit; lebih dari itu 429 -> otomatis pakai pola kode
+  (dicatat di error_log). Bila terasa sering, ringkas prompt/deskripsi tool.
+- gpt-oss-20b kadang menulis JSON argumen rusak (400 `tool_use_failed`, terlihat 1 dari 3 percobaan pada
+  contoh dua tugas): provider mencoba ulang SEKALI; gagal lagi -> pola kode. Model juga kadang menaruh
+  "tiap Senin" di date_text dan menulis time_text "2" (tanpa "jam"); keduanya ditangani kode + ada tesnya.
 
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits

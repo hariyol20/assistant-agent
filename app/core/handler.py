@@ -1,4 +1,4 @@
-"""Logika inti pesan masuk. Sprint 1: agent keuangan (app/core/agent.py).
+"""Logika inti pesan masuk: agent to-do + keuangan (app/core/agent.py).
 
 Hanya memakai IncomingMessage dan MessagingAdapter.send_text (tanpa detail kanal).
 """
@@ -59,7 +59,7 @@ def handle_incoming(
     if not is_owner:
         return "ignored_sender"
 
-    # 5. Agent keuangan. Diproses sebelum webhook membalas 200 (serverless).
+    # 5. Agent (to-do + keuangan). Diproses sebelum webhook membalas 200 (serverless).
     if msg.text is None or not msg.text.strip():
         intent, reply = "unsupported", REPLY_UNSUPPORTED
     else:

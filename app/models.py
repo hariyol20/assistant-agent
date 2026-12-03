@@ -15,6 +15,7 @@ from sqlalchemy import (
     ForeignKey,
     Integer,
     Numeric,
+    SmallInteger,
     Text,
     func,
     true,
@@ -155,3 +156,33 @@ class ActionLog(Base):
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
     undone_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+# --- Sprint 2: to-do & jadwal (PRD v0.3 bagian 11 + series_id v0.4) -------------
+
+
+class Task(Base):
+    """Satu baris = satu kejadian. Tugas berulang: beberapa baris dengan series_id sama
+    (= id kejadian pertama). Hapus = status 'cancelled' (bisa di-undo)."""
+
+    __tablename__ = "tasks"
+    __table_args__ = (
+        CheckConstraint("status in ('open', 'done', 'cancelled')", name="tasks_status_valid"),
+        CheckConstraint("priority between 1 and 3", name="tasks_priority_valid"),
+    )
+
+    id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    notes: Mapped[str | None] = mapped_column(Text)
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # null = tanpa jam
+    due_date: Mapped[date | None] = mapped_column(Date)  # tanggal WIB; null = tanpa tanggal
+    priority: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="2")
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="open")
+    recurrence: Mapped[str | None] = mapped_column(Text)  # daily | weekly:mon | monthly:1
+    remind_before_min: Mapped[int | None] = mapped_column(Integer, server_default="60")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    series_id: Mapped[int | None] = mapped_column(BigInteger)
+    source_msg_id: Mapped[str | None] = mapped_column(Text)

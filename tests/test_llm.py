@@ -106,3 +106,29 @@ def test_parameter_opsional_tanpa_enum():
 
     for tool in AGENT_TOOLS:
         walk(tool.parameters, True, tool.name)
+
+
+def test_groq_tool_use_failed_dicoba_sekali_lagi():
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        if len(calls) == 1:
+            return httpx.Response(400, json={"error": {"code": "tool_use_failed", "message": "Failed to parse"}})
+        return httpx.Response(200, json={"choices": [{"message": {"content": None, "tool_calls": [
+            {"id": "1", "type": "function", "function": {"name": "undo_last", "arguments": "{}"}}]}}]})
+
+    result = OpenAICompatProvider(KEY, "m", client=_client(handler)).complete("s", "undo", TOOLS)
+    assert [c.name for c in result.tool_calls] == ["undo_last"] and len(calls) == 2
+
+
+def test_groq_tool_use_failed_dua_kali_jadi_error():
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        return httpx.Response(400, json={"error": {"code": "tool_use_failed", "message": "x"}})
+
+    with pytest.raises(LLMError):
+        OpenAICompatProvider(KEY, "m", client=_client(handler)).complete("s", "x", TOOLS)
+    assert len(calls) == 2

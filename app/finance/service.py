@@ -31,6 +31,7 @@ from app.models import ActionLog, BudgetCycle, Category, CycleBudget, Setting, T
 PENDING_KEY = "pending"
 PENDING_TTL = timedelta(minutes=30)
 UNDO_HINT = 'Salah? ketik "undo".'
+MAX_UNDO_LINES = 10
 MAKAN = "Makan & Minum"
 
 
@@ -714,7 +715,7 @@ def undo_last(ctx: Ctx) -> str:
     group = list(s.scalars(
         select(ActionLog).where(ActionLog.undone_at.is_(None), group_filter).order_by(ActionLog.id.desc())
     ))
-    lines = ["↩️ Dibatalkan:"]
+    lines: list[str] = []
     for a in group:
         line = _revert(s, a, ctx.now)
         a.undone_at = ctx.now
@@ -722,11 +723,19 @@ def undo_last(ctx: Ctx) -> str:
         if line:
             lines.append(line)
     clear_pending(ctx)
-    return "\n".join(lines)
+    lines = list(dict.fromkeys(lines))  # tugas berulang: satu baris per seri
+    shown = lines[:MAX_UNDO_LINES]
+    if len(lines) > len(shown):
+        shown.append(f"…dan {len(lines) - len(shown)} lagi")
+    return "\n".join(["↩️ Dibatalkan:", *shown])
 
 
 def _revert(s: Session, a: ActionLog, now: datetime) -> str | None:
     before = a.before_json or {}
+    if a.entity == "task":
+        from app.tasks.service import revert_task  # impor lambat: tasks.service memakai modul ini
+
+        return revert_task(s, a)
     if a.entity == "transaction":
         tx = s.get(Transaction, a.entity_id)
         if tx is None:
@@ -788,6 +797,11 @@ def resolve_pending(ctx: Ctx, text: str) -> PendingOutcome:
     kind, payload = pending["kind"], pending["payload"]
     answer = yes_no(text)
     clear_pending(ctx)
+
+    if kind.startswith("task_"):
+        from app.tasks.service import resolve_task_pending
+
+        return resolve_task_pending(ctx, kind, payload, text)
 
     if kind == "clarify_amount":
         drafts = [Draft.from_json(d) for d in payload["drafts"]]

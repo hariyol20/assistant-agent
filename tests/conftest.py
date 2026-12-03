@@ -34,7 +34,7 @@ CRON_SECRET = "cron_secret_1234567890"
 # Semua tabel yang dikosongkan sebelum dan sesudah tiap tes yang memakai database.
 TABLES = [
     "message_log", "tick_log", "error_log", "action_log", "transactions",
-    "cycle_budgets", "budget_cycles", "categories", "settings",
+    "cycle_budgets", "budget_cycles", "categories", "settings", "tasks",
 ]
 DB_FIXTURES = {"session_factory", "client", "make_client", "talk"}
 

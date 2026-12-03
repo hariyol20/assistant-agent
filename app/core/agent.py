@@ -1,10 +1,10 @@
-"""Agent keuangan Sprint 1: pesan -> tool -> balasan.
+"""Agent: pesan -> tool -> balasan. Modul keuangan (Sprint 1) dan to-do & jadwal (Sprint 2).
 
 Urutan: (1) jawaban atas pertanyaan tertunda (ya/batal/nominal), (2) "undo",
 (3) LLM memilih tool, (4) cadangan pengenal pola KODE bila LLM tidak ada/gagal.
 Output LLM tidak dipercaya mentah: nominal harus cocok dengan nominal yang
-benar-benar ada di pesan, tanggal harus berasal dari ungkapan di pesan, dan
-kategori harus ada di database.
+benar-benar ada di pesan, tanggal/jam harus berasal dari ungkapan di pesan, dan
+kategori harus ada di database. Tanggal/jam to-do dihitung app/when.py (prefer_past=False).
 """
 
 import re
@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
 from app.errors import log_error
-from app.finance.fmt import tgl, today_wib
+from app.finance.fmt import WIB, tgl, today_wib
 from app.finance.parsing import (
     DEFAULT_CATEGORY,
     clean_description,
@@ -39,6 +39,7 @@ from app.finance.service import (
     Draft,
     budget_status,
     edit_transaction,
+    find_transaction,
     propose_transactions,
     resolve_category,
     resolve_pending,
@@ -47,18 +48,38 @@ from app.finance.service import (
     undo_last,
 )
 from app.llm.base import LLMError, LLMProvider, ToolCall, ToolSpec
+from app.tasks.parsing import (
+    TASK_ACTIONS,
+    TASK_RANGES,
+    TaskDraft,
+    clean_title,
+    default_date_for_time,
+    looks_like_task,
+    match_task_update,
+    parse_tasks,
+    place_recurrence,
+    priority_from_text,
+    query_range,
+    reschedule_target,
+    strong_task_signal,
+    task_query,
+)
+from app.tasks.service import add_tasks, find_task_candidates, list_tasks, update_task
+from app.when import When, all_when, find_recurrence, parse_when
 
 MAX_CALLS = 3
 MAX_TEXT_REPLY = 1500
 
 HELP = (
-    "Sekarang aku bisa bantu urusan keuangan dulu ya:\n"
-    '• catat: "makan siang 25rb, kopi 18k, parkir 2000"\n'
+    "Aku bisa bantu to-do dan keuangan:\n"
+    '• to-do: "besok jam 10 meeting sama klien, jam 3 sore bayar listrik"\n'
+    '• jadwal: "hari ini ngapain aja?", "minggu ini ada apa?", "tugas yang belum selesai?"\n'
+    '• ubah tugas: "meeting udah selesai", "pindahin meeting ke Jumat jam 2", "hapus tugas meeting"\n'
+    '• catat uang: "makan siang 25rb, kopi 18k, parkir 2000"\n'
     '• koreksi: "yang kopi tadi salah, harusnya 15rb" atau "undo"\n'
     '• cek: "sisa jatah harian berapa?", "bulan ini paling banyak habis buat apa?"\n'
-    '• anggaran: "anggaran transport jadi 150rb"\n'
-    '• siklus: "kiriman masuk 5.729.000"\n'
-    "To-do dan lowongan menyusul di sprint berikutnya."
+    '• anggaran/siklus: "anggaran transport jadi 150rb", "kiriman masuk 5.729.000"\n'
+    "Lowongan kerja menyusul di sprint berikutnya."
 )
 NOTHING_PENDING = "Nggak ada yang lagi nunggu jawaban kok. Mau catat apa?"
 
@@ -72,12 +93,25 @@ _OPTIONAL_CATEGORY = {"type": "string", "description": _CATEGORY_HINT}
 
 SYSTEM_PROMPT = """Kamu asisten pribadi pengguna lewat Telegram. Bahasa Indonesia santai, singkat.
 Zona waktu Asia/Jakarta. Mata uang Rupiah. Hari ini: {today}.
-Saat ini kamu menangani modul keuangan anak kos: catat pengeluaran/pemasukan, koreksi,
-undo, rekap, status anggaran/jatah harian, ubah anggaran. To-do dan lowongan belum tersedia.
+Kamu menangani dua modul: (1) to-do & jadwal, (2) keuangan anak kos (catat pengeluaran/pemasukan,
+koreksi, undo, rekap, status anggaran/jatah harian, ubah anggaran). Lowongan kerja belum tersedia.
 
-Aturan:
-- Semua baca/tulis data keuangan WAJIB lewat tool. Jangan pernah menyebut angka, total,
-  sisa, atau tanggal dari ingatanmu sendiri.
+Aturan umum:
+- Semua baca/tulis data WAJIB lewat tool. Jangan pernah menyebut angka, total, sisa, tanggal,
+  jam, atau isi daftar tugas dari ingatanmu sendiri.
+
+To-do & jadwal:
+- Rencana/kegiatan/pengingat ("besok jam 10 meeting", "ingetin bayar wifi tgl 20") = add_task.
+  Banyak tugas dalam satu pesan: masukkan semuanya ke SATU panggilan add_task.
+- date_text dan time_text: salin ungkapan PERSIS dari pesan ("besok", "Senin depan", "tgl 20",
+  "jam 3 sore", "sore"); hilangkan bila tidak ada. Jangan menghitung tanggal sendiri.
+- recurrence_text: salin ungkapan pengulangan persis ("tiap Senin", "setiap tanggal 1").
+- "hari ini ngapain aja?", "minggu ini ada apa?", "besok ada apa?", "tugas yang belum selesai?" = list_tasks.
+- "yang meeting udah selesai" = update_task action done; "pindahin meeting ke Jumat jam 2" =
+  action reschedule; "hapus tugas meeting"/"meeting nggak jadi" = action delete.
+- Kegiatan TANPA nominal uang bukan transaksi.
+
+Keuangan:
 - amount_text: salin nominal PERSIS seperti ditulis pengguna ("25rb", "18k", "5.729.000").
 - date_text: salin ungkapan tanggal persis ("kemarin", "tadi", "tgl 5"); kosongkan jika tidak ada.
 - Satu pesan bisa berisi banyak transaksi: masukkan semuanya ke SATU panggilan add_transactions.
@@ -85,7 +119,7 @@ Aturan:
 - "kiriman"/"uang bulanan" = type income, income_kind base. Pemasukan lain (fee, bonus, hadiah uang) = income_kind extra.
 - Pertanyaan "bulan ini"/"siklus ini" = period this_cycle.
 - Koreksi ("yang kopi tadi salah, harusnya 15rb") = edit_transaction, target = kata kunci ("kopi").
-- Pesan bukan soal keuangan: balas teks singkat tanpa tool.
+- Pesan bukan soal to-do atau keuangan: balas teks singkat tanpa tool.
 - Jika nominal/kategori benar-benar ambigu: balas SATU pertanyaan singkat tanpa tool."""
 
 _ITEM_SCHEMA = {
@@ -101,7 +135,46 @@ _ITEM_SCHEMA = {
     "required": ["description", "amount_text", "type"],
 }
 
+_TASK_ITEM_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "title": {"type": "string", "description": "Judul singkat tanpa tanggal/jam, mis. 'Meeting sama klien'"},
+        "date_text": {"type": "string", "description": "Ungkapan tanggal persis dari pesan; hilangkan bila tidak ada"},
+        "time_text": {"type": "string", "description": "Ungkapan jam persis dari pesan; hilangkan bila tidak ada"},
+        "priority": {"type": "string", "description": "tinggi, sedang, atau rendah; hilangkan bila tidak disebut"},
+        "notes": {"type": "string", "description": "Catatan tambahan bila ada"},
+        "recurrence_text": {"type": "string", "description": "Ungkapan pengulangan persis ('tiap Senin'); hilangkan bila tidak ada"},
+    },
+    "required": ["title"],
+}
+
 TOOLS = [
+    ToolSpec(
+        "add_task",
+        "Tambah satu atau beberapa to-do/jadwal/pengingat dari pesan pengguna.",
+        {"type": "object", "properties": {"items": {"type": "array", "items": _TASK_ITEM_SCHEMA}},
+         "required": ["items"]},
+    ),
+    ToolSpec(
+        "list_tasks",
+        "Tampilkan to-do/jadwal: hari ini, besok, minggu ini, minggu depan, tanggal tertentu, atau yang belum selesai.",
+        {"type": "object", "properties": {
+            "range": {"type": "string", "enum": TASK_RANGES},
+            "date_text": {"type": "string", "description": "Untuk range date: ungkapan tanggal persis dari pesan"},
+            "status": {"type": "string", "description": "open (hanya yang belum selesai) atau all; hilangkan bila tidak perlu"},
+        }, "required": ["range"]},
+    ),
+    ToolSpec(
+        "update_task",
+        "Ubah to-do: tandai selesai (done), ubah jadwal (reschedule), hapus (delete), atau buka lagi (reopen).",
+        {"type": "object", "properties": {
+            "target": {"type": "string", "description": "Kata kunci judul tugas, mis. 'meeting'"},
+            "action": {"type": "string", "enum": TASK_ACTIONS},
+            "date_text": {"type": "string", "description": "Untuk reschedule: ungkapan tanggal baru persis dari pesan"},
+            "time_text": {"type": "string", "description": "Untuk reschedule: ungkapan jam baru persis dari pesan"},
+            "all_in_series": {"type": "boolean", "description": "true bila tugas berulang dihapus seterusnya"},
+        }, "required": ["target", "action"]},
+    ),
     ToolSpec(
         "add_transactions",
         "Catat satu atau beberapa pengeluaran/pemasukan dari pesan pengguna.",
@@ -188,6 +261,15 @@ def rule_route(text: str, today: date) -> list[ToolCall] | None:
     m = _SET_BUDGET_RE.match(t)
     if m and parse_amount(m.group("amt")):
         return [ToolCall("set_budget", {"category": m.group("cat"), "amount_text": m.group("amt")})]
+    if not amounts:
+        um = match_task_update(text, today)
+        if um:
+            args: dict[str, Any] = {"target": um.target, "action": um.action}
+            if um.when_text:
+                args["date_text"] = um.when_text
+            if um.all_series:
+                args["all_in_series"] = True
+            return [ToolCall("update_task", args)]
     m = _DELETE_RE.match(t)
     if m:
         return [ToolCall("edit_transaction", {"target": m.group("target"), "delete": True})]
@@ -198,7 +280,11 @@ def rule_route(text: str, today: date) -> list[ToolCall] | None:
     if m:
         rest = m.group("rest")
         rest_amounts = find_amounts(rest)
-        args: dict[str, Any] = {"target": m.group("target")}
+        past = parse_date(rest, today)
+        if not rest_amounts and reschedule_target(rest, today) and (past is None or past > today):
+            # "yang meeting harusnya jam 3" -> ubah jadwal tugas, bukan transaksi
+            return [ToolCall("update_task", {"target": m.group("target"), "action": "reschedule", "date_text": rest})]
+        args = {"target": m.group("target")}
         if rest_amounts:
             args["new_amount_text"] = rest_amounts[0].text
         elif resolve_category_name(rest):
@@ -212,6 +298,14 @@ def rule_route(text: str, today: date) -> list[ToolCall] | None:
         if _SUMMARY_RE.search(t):
             group = "top_items" if re.search(r"terbesar|paling mahal", t) else "category"
             return [ToolCall("get_spending_summary", {"period": _period_from_text(t), "group_by": group})]
+        q = task_query(text, today)
+        if q:
+            qargs: dict[str, Any] = {"range": q[0]}
+            if q[1] is not None:
+                qargs["date_text"] = q[1].isoformat()
+            return [ToolCall("list_tasks", qargs)]
+        if looks_like_task(text, today):
+            return [ToolCall("add_task", {"items": []})]  # item dipecah kode (parse_tasks)
         cat = guess_category(t)
         if cat and "?" not in text and len(t.split()) <= 6:
             # "makan siang" tanpa nominal -> tanya nominalnya (satu pertanyaan klarifikasi).
@@ -219,6 +313,8 @@ def rule_route(text: str, today: date) -> list[ToolCall] | None:
             return [ToolCall("add_transactions", {"items": [
                 {"description": desc, "amount_text": "", "type": "expense", "category": cat}]})]
         return None
+    if strong_task_signal(text, today):
+        return [ToolCall("add_task", {"items": []})]
     items = []
     income = looks_like_income(text)
     for it in parse_items(text, today):
@@ -303,10 +399,124 @@ def _rule_drafts(s: Session, message: str, today: date) -> list[Draft] | None:
     return None
 
 
+def _now_wib(ctx: Ctx) -> datetime:
+    return ctx.now.astimezone(WIB)
+
+
+def _when_values(message: str, today: date) -> tuple[set[date], set[Any]]:
+    """Tanggal (arah depan dan belakang) dan jam yang benar-benar ada di pesan."""
+    d1, t1 = all_when(message, today, prefer_past=False)
+    d2, t2 = all_when(message, today, prefer_past=True)
+    return d1 | d2, t1 | t2
+
+
+_BARE_TIME_RE = re.compile(r"\d{1,2}(?:[.:]\d{2})?")
+
+
+def valid_when(date_text: Any, time_text: Any, message: str, today: date) -> When | None:
+    """Tanggal/jam dari LLM -> When. None = ungkapan tidak sah/tidak ada di pesan."""
+    if isinstance(time_text, int) or (isinstance(time_text, str) and _BARE_TIME_RE.fullmatch(time_text.strip())):
+        time_text = f"jam {str(time_text).strip()}"  # LLM kadang menulis "2" untuk "jam 2"
+    raw = " ".join(str(x) for x in (date_text, time_text) if x not in (None, "")).strip()
+    if not raw:
+        return When()
+    w = parse_when(raw, today, prefer_past=False)
+    if w.date is None and w.time is None:
+        return None
+    dates, times = _when_values(message, today)
+    if w.date is not None and w.date not in dates:
+        return None
+    if w.time is not None and w.time not in times:
+        return None
+    return w
+
+
+def task_drafts_from_items(items: list[Any], message: str, now_wib: datetime) -> list[TaskDraft] | None:
+    """Item add_task dari LLM -> TaskDraft. None = ada yang tidak sah (pakai parse_tasks)."""
+    today = now_wib.date()
+    drafts: list[TaskDraft] = []
+    carry: date | None = None
+    for raw in items:
+        if not isinstance(raw, dict):
+            return None
+        title = clean_title(str(raw.get("title") or ""))
+        w = valid_when(raw.get("date_text"), raw.get("time_text"), message, today)
+        if not title or w is None:
+            return None
+        rec_text = str(raw.get("recurrence_text") or "")
+        rec = find_recurrence(rec_text) if rec_text else None
+        if rec_text and (rec is None or find_recurrence(message) is None):
+            return None
+        rec = rec or find_recurrence(str(raw.get("date_text") or ""))  # "tiap Senin" di date_text
+        d = w.date or carry
+        if w.date:
+            carry = w.date
+        rule = None
+        if rec:
+            rule, d = place_recurrence(rec.rule, d, w.time, now_wib)
+        elif d is None and w.time is not None:
+            d = default_date_for_time(w.time, now_wib, w.day_shift)
+        notes = str(raw.get("notes") or "").strip()[:500] or None
+        drafts.append(TaskDraft(title, d, w.time, priority_from_text(raw.get("priority")) or 2, notes, rule))
+    if find_recurrence(message) and not any(d.recurrence for d in drafts):
+        return None  # LLM melewatkan pengulangan
+    return drafts or None
+
+
+def _add_task(ctx: Ctx, items: list[Any], message: str) -> str:
+    now_wib = _now_wib(ctx)
+    rule_drafts = parse_tasks(message, now_wib)
+    drafts = task_drafts_from_items(items, message, now_wib) if items else None
+    if drafts is None or len(drafts) < len(rule_drafts):
+        drafts = rule_drafts  # LLM tidak sah/melewatkan item: pakai pemecah kode
+    if not drafts:
+        return 'Tugasnya apa? Contoh: "besok jam 10 meeting sama klien".'
+    return add_tasks(ctx, drafts)
+
+
+def _list_tasks(ctx: Ctx, a: dict[str, Any], message: str) -> str:
+    today = ctx.today
+    rng = a.get("range") if a.get("range") in TASK_RANGES else None
+    day = None
+    if rng == "date":
+        w = valid_when(a.get("date_text"), None, message, today)
+        day = w.date if w is not None else None
+    if rng is None or (rng == "date" and day is None):
+        rng, day = query_range(message, today)
+    open_only = normalize(str(a.get("status") or "")) in ("open", "belum selesai")
+    return list_tasks(ctx, rng, day, open_only)
+
+
+def _update_task(ctx: Ctx, a: dict[str, Any], message: str) -> str:
+    today = ctx.today
+    action = str(a.get("action") or "")
+    target = str(a.get("target") or "")
+    um = match_task_update(message, today)
+    if action == "reschedule" and um and um.when_text:
+        when: When | None = parse_when(um.when_text, today)  # pola kode atas pesan asli lebih dipercaya
+    else:
+        when = valid_when(a.get("date_text"), a.get("time_text"), message, today)
+    return update_task(ctx, target, action, when, a.get("all_in_series") is True or _mentions_all(message))
+
+
+def _mentions_all(message: str) -> bool:
+    return bool(re.search(r"(?<!\w)(?:semua(?:nya)?|seterusnya|selamanya)(?!\w)", message, re.I))
+
+
 def execute(ctx: Ctx, call: ToolCall, message: str) -> str:
     a = call.args if isinstance(call.args, dict) else {}
     today = ctx.today
+    if call.name == "add_task":
+        if find_amounts(message) and not strong_task_signal(message, today) and _rule_drafts(ctx.session, message, today):
+            return execute(ctx, ToolCall("add_transactions", {"items": []}), message)
+        return _add_task(ctx, a.get("items") if isinstance(a.get("items"), list) else [], message)
+    if call.name == "list_tasks":
+        return _list_tasks(ctx, a, message)
+    if call.name == "update_task":
+        return _update_task(ctx, a, message)
     if call.name == "add_transactions":
+        if (not find_amounts(message) and looks_like_task(message, today)) or strong_task_signal(message, today):
+            return _add_task(ctx, [], message)  # kegiatan tanpa nominal / pengingat bukan transaksi
         items = a.get("items") if isinstance(a.get("items"), list) else []
         drafts = drafts_from_items(ctx.session, items, message, today) if items else None
         drafts = drafts or _rule_drafts(ctx.session, message, today)
@@ -314,6 +524,15 @@ def execute(ctx: Ctx, call: ToolCall, message: str) -> str:
             return 'Nominalnya nggak kebaca. Contoh: "makan siang 25rb, parkir 2000".'
         return propose_transactions(ctx, drafts)
     if call.name == "edit_transaction":
+        target = str(a.get("target") or "")
+        if find_transaction(ctx.session, target, today) is None and target.strip() and \
+                find_task_candidates(ctx.session, target, today, ("open",)):
+            # "hapus yang meeting": bukan transaksi, tapi ada tugasnya
+            if a.get("delete") is True:
+                return update_task(ctx, target, "delete", all_series=_mentions_all(message))
+            w = valid_when(a.get("new_date_text"), None, message, today)
+            if w is not None and (w.date or w.time):
+                return update_task(ctx, target, "reschedule", w)
         amount = None
         if a.get("new_amount_text") not in (None, ""):
             amount = valid_amount(a["new_amount_text"], message)

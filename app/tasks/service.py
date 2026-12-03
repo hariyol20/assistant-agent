@@ -1,0 +1,454 @@
+"""Operasi to-do & jadwal di database (tool agent add_task / list_tasks / update_task).
+
+Pola sama dengan app/finance/service.py: semua tanggal/jam dihitung kode, tiap
+perubahan dicatat di action_log (entity 'task', grup = source_msg_id) sehingga
+"undo" membatalkan satu pesan utuh, dan tanggal/jam selalu ditampilkan ulang.
+Hapus = status 'cancelled' (soft delete). Tugas berulang = satu baris per kejadian
+(series_id = id kejadian pertama), dibuat sampai horizon tertentu.
+"""
+
+import re
+from datetime import UTC, date, datetime, time, timedelta
+from typing import Any
+
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session
+
+from app.finance.fmt import WIB, rp, tgl
+from app.finance.parsing import normalize, yes_no
+from app.finance.service import UNDO_HINT, Ctx, PendingOutcome, _jsonable, log_action, set_pending
+from app.models import ActionLog, Category, Task, Transaction
+from app.tasks.parsing import TaskDraft, default_date_for_time
+from app.when import When, next_occurrence, parse_when, rule_label
+
+# Berapa kejadian tugas berulang yang dibuat di depan. Perpanjangan otomatis: Sprint 4 (tick).
+SERIES_COUNT = {"daily": 14, "weekly": 8, "monthly": 6}
+CARRY_DAYS = 7  # T-07: tugas belum selesai sampai 7 hari ke belakang ditawarkan pindah
+MAX_LIST = 30
+_DAY_LABEL = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"]
+
+
+# --- format -----------------------------------------------------------------------
+
+
+def due_time(t: Task) -> time | None:
+    return t.due_at.astimezone(WIB).time() if t.due_at else None
+
+
+def hhmm(tm: time | None) -> str:
+    return tm.strftime("%H.%M") if tm else ""
+
+
+def when_text(d: date | None, tm: time | None) -> str:
+    if d is None:
+        return f"tanpa tanggal {hhmm(tm)}".strip()
+    return f"{tgl(d)} {hhmm(tm)}".strip()
+
+
+def to_due_at(d: date | None, tm: time | None) -> datetime | None:
+    if d is None or tm is None:
+        return None
+    return datetime.combine(d, tm, tzinfo=WIB).astimezone(UTC)
+
+
+def task_snapshot(t: Task) -> dict[str, Any]:
+    cols = ["title", "notes", "due_at", "due_date", "priority", "status", "recurrence", "completed_at", "series_id"]
+    return {c: _jsonable(getattr(t, c)) for c in cols}
+
+
+def _line(t: Task, show_date: bool = False, today: date | None = None) -> str:
+    box = "✅" if t.status == "done" else "⬜"
+    parts = [box]
+    if show_date:
+        parts.append(f"{tgl(t.due_date)} ·" if t.due_date else "tanpa tanggal ·")
+    tm = due_time(t)
+    if tm:
+        parts.append(hhmm(tm))
+    parts.append(t.title)
+    line = " ".join(parts)
+    if t.priority == 1:
+        line += " ❗"
+    if t.recurrence:
+        line += " 🔁"
+    if today and t.status == "open" and t.due_date and t.due_date < today:
+        line += " ⚠️ lewat"
+    return line
+
+
+def _sort_key(t: Task) -> tuple[Any, ...]:
+    tm = due_time(t)
+    return (t.due_date or date.max, tm is None, tm or time(0), t.priority, t.id)
+
+
+# --- tambah -----------------------------------------------------------------------
+
+
+def add_tasks(ctx: Ctx, drafts: list[TaskDraft]) -> str:
+    s = ctx.session
+    lines_by_date: dict[date | None, list[str]] = {}
+    for d in drafts:
+        dates = [d.due_date]
+        if d.recurrence and d.due_date:
+            kind = d.recurrence.split(":")[0]
+            for _ in range(SERIES_COUNT[kind] - 1):
+                dates.append(next_occurrence(d.recurrence, dates[-1]))
+        series_id = None
+        for i, day in enumerate(dates):
+            t = Task(
+                title=d.title, notes=d.notes, due_date=day, due_at=to_due_at(day, d.due_time),
+                priority=d.priority, status="open", recurrence=d.recurrence, source_msg_id=ctx.msg_id,
+            )
+            s.add(t)
+            s.flush()
+            if d.recurrence:
+                if i == 0:
+                    series_id = t.id
+                t.series_id = series_id
+                s.flush()
+            log_action(ctx, "task", t.id, "create", None, task_snapshot(t))
+        line = "• " + " ".join(x for x in (hhmm(d.due_time), d.title) if x)
+        if d.priority == 1:
+            line += " ❗"
+        if d.recurrence:
+            line += f" (🔁 {rule_label(d.recurrence)}, dibuat s.d. {tgl(dates[-1], False)})"
+        if d.notes:
+            line += f"\n   📝 {d.notes}"
+        lines_by_date.setdefault(d.due_date, []).append(line)
+
+    out: list[str] = []
+    for day, lines in lines_by_date.items():
+        if day is None:
+            out.append("✅ Dicatat (tanpa tanggal):")
+        else:
+            out.append(f"✅ Dicatat untuk {tgl(day)}:")
+        out += lines
+    out.append(UNDO_HINT)
+    return "\n".join(out)
+
+
+# --- daftar -----------------------------------------------------------------------
+
+
+def _live() -> Any:
+    return Task.status != "cancelled"
+
+
+def _tasks_between(s: Session, start: date, end: date, open_only: bool = False) -> list[Task]:
+    q = select(Task).where(_live(), Task.due_date >= start, Task.due_date <= end)
+    if open_only:
+        q = q.where(Task.status == "open")
+    return sorted(s.scalars(q), key=_sort_key)
+
+
+def _spending(s: Session, start: date, end: date) -> tuple[int, int]:
+    """(total, jumlah catatan) pengeluaran variabel (sama dengan footer keuangan)."""
+    total, n = s.execute(
+        select(func.coalesce(func.sum(Transaction.amount), 0), func.count())
+        .join(Category, Transaction.category_id == Category.id)
+        .where(Transaction.type == "expense", Transaction.deleted_at.is_(None), Category.kind == "variable",
+               Transaction.tx_date >= start, Transaction.tx_date <= end)
+    ).one()
+    return int(total), int(n)
+
+
+def _spend_line(s: Session, start: date, end: date, label: str) -> str | None:
+    total, n = _spending(s, start, end)
+    return f"💸 Pengeluaran {label}: {rp(total)} ({n} catatan)" if n else None
+
+
+def _count_label(tasks: list[Task]) -> str:
+    open_n = sum(1 for t in tasks if t.status == "open")
+    done_n = len(tasks) - open_n
+    if not tasks:
+        return "belum ada tugas"
+    if done_n == 0:
+        return f"{len(tasks)} tugas"
+    return f"{len(tasks)} tugas ({done_n} selesai, {open_n} belum)"
+
+
+def list_tasks(ctx: Ctx, rng: str, day: date | None = None, open_only: bool = False) -> str:
+    s, today = ctx.session, ctx.today
+    if rng == "open":
+        return _list_open(ctx)
+    if rng in ("this_week", "next_week"):
+        monday = today - timedelta(days=today.weekday()) + timedelta(days=7 if rng == "next_week" else 0)
+        return _list_week(ctx, monday, "Minggu ini" if rng == "this_week" else "Minggu depan", open_only)
+    if rng == "tomorrow":
+        day = today + timedelta(days=1)
+    elif rng != "date" or day is None:
+        day = today
+    tasks = _tasks_between(s, day, day, open_only)
+    if day == today:
+        label = f"Hari ini ({tgl(day)})"
+    elif day == today + timedelta(days=1):
+        label = f"Besok ({tgl(day)})"
+    elif day == today - timedelta(days=1):
+        label = f"Kemarin ({tgl(day)})"
+    else:
+        label = tgl(day)
+    lines = [f"📋 {label}: {_count_label(tasks)}" + (" 🎉" if not tasks and day >= today else "")]
+    lines += [_line(t) for t in tasks]
+    if day == today:
+        lines += _carry_offer(ctx)
+        undated = s.scalar(select(func.count()).select_from(Task).where(Task.status == "open", Task.due_date.is_(None)))
+        if undated:
+            lines.append(f'📌 {undated} tugas tanpa tanggal (ketik "tugas yang belum selesai").')
+    if day <= today:
+        spend = _spend_line(s, day, day, "hari ini" if day == today else tgl(day, False))
+        if spend:
+            lines.append(spend)
+    return "\n".join(lines)
+
+
+def _list_week(ctx: Ctx, monday: date, label: str, open_only: bool) -> str:
+    s, today = ctx.session, ctx.today
+    sunday = monday + timedelta(days=6)
+    tasks = _tasks_between(s, monday, sunday, open_only)
+    lines = [f"🗓️ {label} ({tgl(monday, False)} – {tgl(sunday, False)}): {_count_label(tasks)}"]
+    current: date | None = None
+    for t in tasks:
+        if t.due_date != current:
+            current = t.due_date
+            mark = " (hari ini)" if current == today else ""
+            lines.append(f"\n{_DAY_LABEL[current.weekday()]}, {tgl(current, False)}{mark}")
+        lines.append(_line(t, today=today))
+    if monday <= today:
+        spend = _spend_line(s, monday, min(sunday, today), "minggu ini")
+        if spend:
+            lines.append("\n" + spend)
+    return "\n".join(lines)
+
+
+def _list_open(ctx: Ctx) -> str:
+    s, today = ctx.session, ctx.today
+    tasks = sorted(s.scalars(select(Task).where(Task.status == "open")), key=_sort_key)
+    if not tasks:
+        return "Semua tugas sudah beres. Nggak ada yang nunggak 🎉"
+    lines = [f"📋 Belum selesai: {len(tasks)} tugas"]
+    lines += [_line(t, show_date=True, today=today) for t in tasks[:MAX_LIST]]
+    if len(tasks) > MAX_LIST:
+        lines.append(f"…dan {len(tasks) - MAX_LIST} lagi.")
+    return "\n".join(lines)
+
+
+def _carry_offer(ctx: Ctx) -> list[str]:
+    """T-07: tugas sebelum hari ini yang belum selesai -> tawarkan pindah ke hari ini."""
+    s, today = ctx.session, ctx.today
+    old = _tasks_between(s, today - timedelta(days=CARRY_DAYS), today - timedelta(days=1), open_only=True)
+    if not old:
+        return []
+    set_pending(ctx, "task_carry", {"task_ids": [t.id for t in old]})
+    yesterday = today - timedelta(days=1)
+    head = "kemarin" if all(t.due_date == yesterday for t in old) else "hari sebelumnya"
+    lines = [f"\n⚠️ Belum selesai dari {head}:"]
+    lines += [f"• {t.title} ({when_text(t.due_date, due_time(t))})" for t in old]
+    lines.append("Pindahin ke hari ini? (ya/nggak)")
+    return lines
+
+
+def carry_over(ctx: Ctx, task_ids: list[int]) -> str:
+    s, today = ctx.session, ctx.today
+    moved = []
+    for tid in task_ids:
+        t = s.get(Task, tid)
+        if t is None or t.status != "open" or (t.due_date and t.due_date >= today):
+            continue
+        before = task_snapshot(t)
+        t.due_date = today
+        t.due_at = to_due_at(today, due_time(t))
+        s.flush()
+        log_action(ctx, "task", t.id, "update", before, task_snapshot(t))
+        moved.append(t)
+    if not moved:
+        return "Nggak ada yang perlu dipindah."
+    lines = [f"👍 Dipindah ke hari ini ({tgl(today)}):"] + ["• " + " ".join(
+        x for x in (hhmm(due_time(t)), t.title) if x) for t in moved]
+    lines.append(UNDO_HINT)
+    return "\n".join(lines)
+
+
+# --- cari & ubah ------------------------------------------------------------------
+
+_STOP = {
+    "yang", "yg", "tugas", "jadwal", "agenda", "acara", "kegiatan", "todo", "udah", "sudah", "dah", "tadi",
+    "hari", "ini", "itu", "nya", "semua", "semuanya", "seterusnya", "tiap", "setiap", "aku", "saya", "ku",
+    "ya", "dong", "deh", "aja", "jam", "the", "di", "ke", "sama", "dengan", "punya",
+}
+
+
+def _target_words(target: str, today: date) -> tuple[list[str], date | None]:
+    """Kata kunci judul + tanggal (bila target menyebut tanggal: "meeting besok")."""
+    w = parse_when(target, today, prefer_past=False)
+    text = target
+    for st, en in sorted(w.spans, reverse=True):
+        text = text[:st] + " " + text[en:]
+    words = [x for x in re.findall(r"\w+", normalize(text)) if len(x) >= 2 and x not in _STOP]
+    return words, w.date
+
+
+def find_task_candidates(s: Session, target: str, today: date, statuses: tuple[str, ...]) -> list[Task]:
+    words, on_date = _target_words(target, today)
+    base = select(Task).where(
+        Task.status.in_(statuses),
+        or_(Task.due_date.is_(None), Task.due_date >= today - timedelta(days=60)),
+    )
+    if on_date is not None:
+        base = base.where(Task.due_date == on_date)
+    if not words:
+        if on_date is None:
+            return []
+        return sorted(s.scalars(base), key=_sort_key)
+    hits = list(s.scalars(base.where(*[Task.title.icontains(w, autoescape=True) for w in words])))
+    if not hits:
+        hits = list(s.scalars(base.where(or_(*[Task.title.icontains(w, autoescape=True) for w in words]))))
+    return sorted(hits, key=_sort_key)
+
+
+def _pick(cands: list[Task], today: date) -> Task | list[Task] | None:
+    """Satu tugas bila jelas; daftar bila perlu ditanyakan; None bila tidak ada."""
+    if not cands:
+        return None
+    # Tugas berulang: ambil kejadian terdekat saja per seri.
+    seen: dict[Any, Task] = {}
+    for t in sorted(cands, key=lambda x: (x.due_date is None, abs(((x.due_date or today) - today).days),
+                                          (x.due_date or today) < today)):
+        key = ("s", t.series_id) if t.series_id else ("t", t.id)
+        seen.setdefault(key, t)
+    uniq = sorted(seen.values(), key=_sort_key)
+    if len(uniq) == 1:
+        return uniq[0]
+    todays = [t for t in uniq if t.due_date == today]
+    if len(todays) == 1:
+        return todays[0]
+    return uniq[:5]
+
+
+def update_task(
+    ctx: Ctx, target: str, action: str, when: When | None = None, all_series: bool = False,
+    task_id: int | None = None,
+) -> str:
+    s, today = ctx.session, ctx.today
+    if action not in ("done", "reschedule", "delete", "reopen"):
+        return 'Mau diapain tugasnya? Mis. "meeting udah selesai", "pindahin meeting ke besok", "hapus tugas meeting".'
+    if task_id is not None:
+        found: Task | list[Task] | None = s.get(Task, task_id)
+    else:
+        statuses = ("done",) if action == "reopen" else ("open",)
+        found = _pick(find_task_candidates(s, target, today, statuses), today)
+    if found is None:
+        return f'Hmm, nggak nemu tugas "{target.strip()}". Coba sebut judulnya, atau cek "tugas yang belum selesai".'
+    if isinstance(found, list):
+        set_pending(ctx, "task_pick", {
+            "ids": [t.id for t in found], "action": action, "all_series": all_series,
+            "date": when.date.isoformat() if when and when.date else None,
+            "time": when.time.strftime("%H:%M") if when and when.time else None,
+        })
+        verb = {"done": "ditandai selesai", "reschedule": "dipindah", "delete": "dihapus", "reopen": "dibuka lagi"}
+        lines = [f"Ada {len(found)} tugas yang cocok. Yang mana mau {verb[action]}?"]
+        lines += [f"{i}. {t.title} ({when_text(t.due_date, due_time(t))})" for i, t in enumerate(found, 1)]
+        lines.append("Balas nomornya ya.")
+        return "\n".join(lines)
+    t = found
+    label = f"{t.title} ({when_text(t.due_date, due_time(t))})"
+    if action == "done":
+        if t.status == "done":
+            return f"{label} memang sudah selesai."
+        before = task_snapshot(t)
+        t.status, t.completed_at = "done", ctx.now
+        s.flush()
+        log_action(ctx, "task", t.id, "update", before, task_snapshot(t))
+        left = s.scalar(select(func.count()).select_from(Task).where(Task.status == "open", Task.due_date == today))
+        extra = f"\nSisa hari ini: {left} tugas." if left else "\nTugas hari ini beres semua 🎉"
+        return f"✅ Selesai: {label}. Mantap!{extra}\n{UNDO_HINT}"
+    if action == "reopen":
+        before = task_snapshot(t)
+        t.status, t.completed_at = "open", None
+        s.flush()
+        log_action(ctx, "task", t.id, "update", before, task_snapshot(t))
+        return f"↩️ Dibuka lagi: {label}.\n{UNDO_HINT}"
+    if action == "delete":
+        targets = [t]
+        if all_series and t.series_id:
+            targets = list(s.scalars(select(Task).where(
+                Task.series_id == t.series_id, Task.status == "open",
+                or_(Task.due_date.is_(None), Task.due_date >= (t.due_date or today)),
+            ).order_by(Task.due_date)))
+        for x in targets:
+            before = task_snapshot(x)
+            x.status = "cancelled"
+            s.flush()
+            log_action(ctx, "task", x.id, "update", before, task_snapshot(x))
+        if len(targets) > 1:
+            return f"🗑️ Dihapus: {t.title} ({rule_label(t.recurrence or '')}, {len(targets)} kejadian).\n{UNDO_HINT}"
+        return f"🗑️ Dihapus: {label}.\n{UNDO_HINT}"
+    # reschedule
+    if when is None or (when.date is None and when.time is None):
+        return f'Mau dipindah ke kapan? Mis. "pindahin {t.title.lower()} ke besok jam 3".'
+    old_tm = due_time(t)
+    new_tm = when.time or old_tm
+    if when.date is not None:
+        new_date = when.date
+    elif t.due_date is not None:
+        new_date = t.due_date
+    else:
+        new_date = default_date_for_time(new_tm, ctx.now.astimezone(WIB)) if new_tm else today
+    if new_date == t.due_date and new_tm == old_tm:
+        return f"{label} memang sudah di jadwal itu."
+    before = task_snapshot(t)
+    t.due_date, t.due_at = new_date, to_due_at(new_date, new_tm)
+    if t.status == "done":
+        t.status, t.completed_at = "open", None
+    s.flush()
+    log_action(ctx, "task", t.id, "update", before, task_snapshot(t))
+    return (f"📅 Dipindah: {t.title}\n• {when_text(before_date(before), old_tm)} → {when_text(new_date, new_tm)}"
+            f"\n{UNDO_HINT}")
+
+
+def before_date(snapshot: dict[str, Any]) -> date | None:
+    v = snapshot.get("due_date")
+    return date.fromisoformat(v) if v else None
+
+
+# --- undo & pertanyaan tertunda ---------------------------------------------------
+
+
+def revert_task(s: Session, a: ActionLog) -> str | None:
+    t = s.get(Task, a.entity_id)
+    if t is None:
+        return None
+    if a.action == "create":
+        t.status = "cancelled"
+        return f"• Tugas dibatalkan: {t.title}"
+    for col, value in (a.before_json or {}).items():
+        if col == "due_date" and value:
+            value = date.fromisoformat(value)
+        elif col in ("due_at", "completed_at") and value:
+            value = datetime.fromisoformat(value)
+        setattr(t, col, value)
+    status = {"open": "belum selesai", "done": "selesai", "cancelled": "dihapus"}.get(t.status, t.status)
+    return f"• {t.title} dikembalikan ({when_text(t.due_date, due_time(t))}, {status})"
+
+
+def resolve_task_pending(ctx: Ctx, kind: str, payload: dict[str, Any], text: str) -> PendingOutcome:
+    answer = yes_no(text)
+    if kind == "task_carry":
+        if answer == "yes":
+            return PendingOutcome(True, "carry_over", carry_over(ctx, payload["task_ids"]))
+        if answer == "no":
+            return PendingOutcome(True, "cancel", "Oke, dibiarkan di tanggal lamanya.")
+        return PendingOutcome(False, dropped=True)
+    if kind == "task_pick":
+        m = re.fullmatch(r"\s*(?:no\.?\s*|nomor\s*|yang\s+)?(\d)\s*", text)
+        ids = payload["ids"]
+        if m and 1 <= int(m.group(1)) <= len(ids):
+            when = When(
+                date=date.fromisoformat(payload["date"]) if payload.get("date") else None,
+                time=time.fromisoformat(payload["time"]) if payload.get("time") else None,
+            )
+            reply = update_task(ctx, "", payload["action"], when, payload.get("all_series", False),
+                                task_id=ids[int(m.group(1)) - 1])
+            return PendingOutcome(True, "update_task", reply)
+        if answer == "no":
+            return PendingOutcome(True, "cancel", "Oke, nggak jadi.")
+        return PendingOutcome(False, dropped=True)
+    return PendingOutcome(False)

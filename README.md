@@ -1,7 +1,7 @@
 # assistant-agent
 
 Bot Telegram asisten pribadi (FastAPI di Vercel Hobby + Neon Postgres).
-Status: **Sprint 1** (keuangan + siklus minimal, LLM Groq). Sprint 0 (fondasi) selesai 3 Des 2026. Konteks lengkap: [docs/HANDOFF.md](docs/HANDOFF.md).
+Status: **Sprint 2** (to-do & jadwal). Sprint 0 (fondasi) dan Sprint 1 (keuangan, LLM Groq) selesai 3 Des 2026. Konteks lengkap: [docs/HANDOFF.md](docs/HANDOFF.md).
 
 ## Struktur
 
@@ -10,16 +10,19 @@ app/main.py              entrypoint Vercel (variabel `app`): /health, /webhook/t
 app/config.py            env / .env (rahasia = SecretStr)
 app/db.py                engine NullPool lewat pooler Neon, insert_ignore (ON CONFLICT DO NOTHING)
 app/models.py            message_log, tick_log, error_log + keuangan (categories, budget_cycles,
-                         cycle_budgets, transactions, settings, action_log)
+                         cycle_budgets, transactions, settings, action_log) + tasks (Sprint 2)
 app/errors.py            log_error -> tabel error_log (rahasia disensor)
 app/messaging/           adapter kanal: base (abstrak), telegram (lengkap), whatsapp (kerangka TODO)
 app/core/handler.py      logika inti pesan: idempotensi, whitelist, lalu agent
-app/core/agent.py        agent keuangan: pertanyaan tertunda -> undo -> LLM pilih tool -> cadangan pola
+app/core/agent.py        agent to-do + keuangan: pertanyaan tertunda -> undo -> LLM pilih tool -> cadangan pola
                          kode; output LLM divalidasi (nominal/tanggal harus ada di pesan)
 app/finance/parsing.py   parser nominal/tanggal/item + tebak kategori (KODE, ada unit test)
 app/finance/cycle.py     panjang siklus asli dan jatah harian (fungsi murni)
 app/finance/service.py   tool: catat, edit/hapus (soft delete), undo via action_log, rekap, status, anggaran
 app/finance/seed.py      kategori dan settings awal (sama dengan migrasi 0002)
+app/when.py              parser tanggal/jam bersama ("besok sore", "Senin depan", "jam 3 sore"; ada unit test)
+app/tasks/parsing.py     pemecah pesan to-do, pola query/ubah tugas (KODE)
+app/tasks/service.py     tool: tambah (termasuk berulang), daftar, selesai/ubah jadwal/hapus, T-07, undo
 app/llm/                 antarmuka provider LLM: Groq (OpenAI-compatible) dan Gemini, dipilih lewat env
 app/core/jobs.py         job terjadwal berbasis "jatuh tempo" (Sprint 0: kosong)
 alembic/                 migrasi skema
@@ -177,6 +180,16 @@ tidak masuk); transaksi tidak pernah dihapus permanen; "undo" membatalkan satu p
 Contoh untuk dicoba di Telegram: `makan siang 25rb, kopi 18k, parkir 2000` ·
 `yang kopi tadi salah, harusnya 15rb` · `undo` · `kiriman masuk 5.729.000` lalu `ya` ·
 `sisa jatah harian berapa?` · `bulan ini paling banyak habis buat apa?`
+
+## Sprint 2: to-do & jadwal
+
+Migrasi produksi: `.\.venv\Scripts\python.exe -m alembic upgrade head` (revisi `0003_sprint2`) SEBELUM push.
+Detail keputusan: docs/HANDOFF.md bagian 11b.
+
+Contoh untuk dicoba di Telegram: `besok jam 10 meeting sama klien, jam 3 sore bayar listrik` ·
+`hari ini ngapain aja?` · `minggu ini ada apa?` · `pindahin meeting ke Jumat jam 2` ·
+`yang meeting udah selesai` · `hapus tugas meeting` · `undo` · `tiap Senin jam 6 olahraga` ·
+`tugas yang belum selesai apa aja?`
 
 ## Cek Definition of Done Sprint 0
 

@@ -12,6 +12,7 @@ import httpx
 from app.llm.base import LLMError, LLMProvider, LLMResult, ToolCall, ToolSpec
 
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+RETRY_TOOL_USE_FAILED = 1
 
 
 class OpenAICompatProvider(LLMProvider):
@@ -51,17 +52,22 @@ class OpenAICompatProvider(LLMProvider):
             body["tool_choice"] = "auto"
         if self._model.startswith("openai/gpt-oss"):
             body["reasoning_effort"] = "low"  # model penalaran: hemat token dan waktu
-        try:
-            r = self._client.post(self._url, json=body, headers={"Authorization": f"Bearer {self._key}"})
-        except httpx.HTTPError as exc:
-            raise LLMError(f"{self.name}: {type(exc).__name__}") from None
-        try:
-            data = r.json()
-        except ValueError:
-            data = {}
-        if r.status_code != 200:
+        for attempt in range(1 + RETRY_TOOL_USE_FAILED):
+            try:
+                r = self._client.post(self._url, json=body, headers={"Authorization": f"Bearer {self._key}"})
+            except httpx.HTTPError as exc:
+                raise LLMError(f"{self.name}: {type(exc).__name__}") from None
+            try:
+                data = r.json()
+            except ValueError:
+                data = {}
+            if r.status_code == 200:
+                break
             err = (data.get("error") or {}) if isinstance(data, dict) else {}
             code = err.get("code") or err.get("type") or ""
+            # gpt-oss sesekali menulis JSON argumen yang rusak (400 tool_use_failed): coba sekali lagi.
+            if code == "tool_use_failed" and attempt < RETRY_TOOL_USE_FAILED:
+                continue
             raise LLMError(f"{self.name}: HTTP {r.status_code} {code}".strip())
         try:
             message = data["choices"][0]["message"]
