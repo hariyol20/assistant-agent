@@ -102,7 +102,7 @@ SYSTEM_PROMPT = """Kamu asisten pribadi pengguna lewat Telegram. Bahasa Indonesi
 Zona waktu Asia/Jakarta. Mata uang Rupiah. Hari ini: {today}.
 Kamu menangani dua modul: (1) to-do & jadwal, (2) keuangan anak kos (catat pengeluaran/pemasukan,
 koreksi, undo, rekap, status anggaran/jatah harian, ubah anggaran). Lowongan kerja punya perintah
-sendiri: bila ditanya soal lowongan/CV, balas teks singkat: ketik "lowongan", "profil kerja", atau "cover letter <nomor>".
+sendiri: bila ditanya soal lowongan/CV, balas teks singkat: ketik "lowongan", "profil kerja", atau "cover letter 2" (pakai nomor lowongan).
 
 Aturan umum:
 - Semua baca/tulis data WAJIB lewat tool. Jangan pernah menyebut angka, total, sisa, tanggal,

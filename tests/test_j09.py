@@ -53,6 +53,13 @@ def test_letter_regex():
     assert _LETTER_RE.match("surat lamaran 1 pakai indonesia").group("lang") == "indonesia"
     assert _LETTER_RE.match("surat lamaran 3 Des") is None  # to-do, bukan perintah
     assert _LETTER_RE.match("kirim cover letter ke HRD") is None
+    from app.jobs.commands import _LETTER_HINT_RE
+
+    for text in ("saran cv #<id>", "cover letter", "Cover letter <nomor>.", "saran cv nomor", "surat lamaran #id",
+                 "cover letter [nomor]", "tips cv untuk lowongan #"):
+        assert _LETTER_HINT_RE.match(text), text
+    for text in ("surat lamaran harus dikirim besok", "cover letter buat PT Maju"):
+        assert _LETTER_HINT_RE.match(text) is None, text
 
 
 def test_owned_and_unowned_terms():
@@ -216,7 +223,13 @@ def test_letter_errors_and_without_llm(session_factory, talk, talk_llm, fake_llm
         assert s.scalar(select(func.count()).select_from(ErrorLog).where(ErrorLog.where_ == "llm:letter")) == 1
     fake_llm.push_calls(("report_cover_letter", {"paragraphs": ["Terima kasih."]}))
     assert "nggak lolos pengecekan" in talk_llm("cover letter 2")
-    # Nomor > 20 bukan perintah lowongan.
+    # Nomor > 20 / tanpa nomor / placeholder ditiru apa adanya -> petunjuk kode, tanpa panggilan LLM.
+    calls = len(fake_llm.prompts)
+    for text in ("cover letter 25", "saran cv #<id>", "cover letter", "saran cv nomor", "cover letter <nomor>"):
+        assert "Tulis nomor lowongannya" in talk_llm(text), text
+        assert talk_llm.intents[-1] == "job_letter_hint"
+    assert len(fake_llm.prompts) == calls
+    # Kalimat to-do yang diawali "surat lamaran" tetap bukan perintah lowongan.
     fake_llm.push_calls(text="oke")
-    talk_llm("cover letter 25")
-    assert talk_llm.intents[-1] != "job_letter"
+    talk_llm("surat lamaran harus dikirim besok jam 9")
+    assert talk_llm.intents[-1] not in ("job_letter", "job_letter_hint")

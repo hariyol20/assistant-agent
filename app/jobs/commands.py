@@ -75,6 +75,15 @@ _LETTER_RE = re.compile(
     r"(?:\s*:\s*(?P<desc>.+))?$",
     re.I | re.S,
 )
+# Perintah J-09 tanpa nomor ("saran cv", "cover letter #<id>", "surat lamaran nomor") -> petunjuk, bukan LLM chat.
+_LETTER_HINT_RE = re.compile(
+    r"^(?:cover\s*letter|surat\s+lamaran|saran\s+cv|tips\s+cv|sesuaikan\s+cv)"
+    r"(?:\s+(?:untuk\s+)?(?:lowongan|loker)?\s*(?:#?\s*<[^>]*>|#?\s*\[[^\]]*\]|#\s*id|#|id|nomor|no\.?|\d+)?)?"
+    r"\s*[.!?]*$",
+    re.I,
+)
+LETTER_HINT = ('Tulis nomor lowongannya, mis. "saran cv 2" atau "cover letter 2" (nomor dari digest terakhir, '
+               'maks. 20), atau "cover letter #12" (#id dari "lamaran" / "lowongan lain").')
 _LIST_KEYS = {"skill": "skills", "keahlian": "skills", "posisi": "target_roles", "peran": "target_roles",
               "role": "target_roles", "lokasi": "locations"}
 
@@ -311,6 +320,8 @@ def route(ctx: Ctx, text: str, llm: LLMProvider | None, sources: dict[str, bool]
         intent = "job_letter" if m.group("kind").lower().startswith(("cover", "surat")) else "job_cv_tips"
         return intent, letter_command(ctx, m.group("kind"), m.group("ref"), m.group("lang"), m.group("desc"),
                                       llm, on_llm_error)
+    if _LETTER_HINT_RE.match(t):
+        return "job_letter_hint", LETTER_HINT
     m = STATUS_RE.match(t)
     if m:
         refs = re.findall(_REF, m.group("refs"))
