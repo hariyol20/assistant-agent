@@ -471,3 +471,54 @@ def test_action_log_entities(session_factory, talk):
     talk("tambah skill Tableau")
     with session_factory() as s:
         assert s.scalar(select(ActionLog.entity).order_by(ActionLog.id.desc())) == "job_profile"
+
+
+# --- J-10: tenggat lamaran / jadwal wawancara -> to-do ---------------------------------------
+
+
+def _tasks(factory):
+    from app.models import Task
+
+    with factory() as s:
+        return list(s.scalars(select(Task).order_by(Task.id)))
+
+
+def test_deadline_creates_task_and_undo_reverts_both(session_factory, talk, box):
+    ids = _digest_now(session_factory, box)
+    talk.now = w(7, 9)
+    r = talk("simpan 2 tenggat 15 Des")
+    assert "📌 Tersimpan" in r and "Dicatat untuk Sel, 15 Des" in r and "Tenggat lamaran: Data Analyst 1 — PT 1" in r
+    t = _tasks(session_factory)
+    assert len(t) == 1 and t[0].due_date == date(2026, 12, 15) and t[0].due_at is None
+    assert t[0].notes and t[0].notes.startswith("https://example.com/job/")
+    assert {j.id: j.status for j in listings(session_factory)}[ids[1]] == "saved"
+    talk("undo")
+    assert _tasks(session_factory)[0].status == "cancelled"
+    assert {j.id: j.status for j in listings(session_factory)}[ids[1]] == "new"
+
+
+def test_interview_with_time_gets_reminder(session_factory, talk, box):
+    _digest_now(session_factory, box)
+    talk.now = w(7, 9)
+    r = talk("wawancara 1 Jumat jam 10")
+    assert "Wawancara: Data Analyst 0 — PT 0" in r
+    t = _tasks(session_factory)[0]
+    assert t.due_date == date(2026, 12, 11) and t.due_at == w(11, 10)
+    # Pengingat tugas Sprint 4 ikut jalan (60 menit sebelum).
+    sent = tick(session_factory, w(11, 9, 0), box)
+    assert any("Wawancara: Data Analyst 0" in m for m in sent)
+
+
+def test_deadline_multi_refs_past_date_and_ignored(session_factory, talk, box):
+    _digest_now(session_factory, box)
+    talk.now = w(7, 9)
+    talk("lamar 1, 3 deadline Jumat")
+    assert [t.title for t in _tasks(session_factory)] == [
+        "Tenggat lamaran: Data Analyst 0 — PT 0", "Tenggat lamaran: Data Analyst 2 — PT 2"]
+    r = talk("simpan 2 tenggat kemarin")  # sudah lewat: status tetap diubah, to-do tidak dibuat
+    assert "📌 Tersimpan" in r and "sudah lewat" in r and len(_tasks(session_factory)) == 2
+    r = talk("abaikan 2 tenggat Jumat")
+    assert "kuabaikan" in r and len(_tasks(session_factory)) == 2
+    # Bukan ungkapan waktu: tidak dibajak jadi perintah lowongan.
+    talk("simpan 2 ke folder kerja")
+    assert talk.intents[-1] != "job_status"

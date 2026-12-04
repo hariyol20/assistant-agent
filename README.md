@@ -249,6 +249,7 @@ Cek Gmail dari laptop (login, label, jumlah email; tanpa isi/password): `.\.venv
 Contoh di Telegram: `profil kerja` · kirim CV (PDF) · `tambah skill Tableau` · `gaji minimal 6jt` ·
 `hindari sales` · `undo` · `cek lowongan` · `lowongan` · (setelah digest) `simpan 2` · `lamar 1` ·
 `abaikan 3` · `lowongan lain` · `lamaran` · `wawancara #12`.
+Tenggat jadi to-do (J-10): `simpan 2 tenggat 15 Des` · `lamar 1 deadline Jumat` · `wawancara 1 Jumat jam 10`.
 
 ## Cek Definition of Done Sprint 0
 

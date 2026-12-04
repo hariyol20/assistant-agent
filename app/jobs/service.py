@@ -3,13 +3,13 @@ dan undo (action_log entity job_listing / job_profile)."""
 
 import re
 from datetime import date, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
-from app.finance.fmt import tgl, today_wib
+from app.finance.fmt import WIB, tgl, today_wib
 from app.finance.service import UNDO_HINT, Ctx, log_action
 from app.jobs.filter import Candidate, check
 from app.jobs.profile import Profile, get_profile
@@ -17,6 +17,9 @@ from app.jobs.score import KEEP_MIN, SEND_MIN
 from app.jobs.sources import NewListing
 from app.jobs.urls import clean_url, dedup_key, normalize_url
 from app.models import ActionLog, JobListing, JobProfile
+
+if TYPE_CHECKING:
+    from app.when import When
 
 DIGEST_SIZE = 5
 SNIPPET_CHARS = 600
@@ -233,7 +236,8 @@ def resolve_refs(s: Session, refs: list[str]) -> tuple[list[JobListing], list[st
     return found, bad
 
 
-def set_status(ctx: Ctx, refs: list[str], status: str) -> str:
+def set_status(ctx: Ctx, refs: list[str], status: str, when: "When | None" = None) -> str:
+    """J-08 + J-10: ubah status; bila ada tanggal (tenggat/wawancara), buat to-do per lowongan (satu grup undo)."""
     s = ctx.session
     jobs, bad = resolve_refs(s, refs)
     if not jobs:
@@ -250,10 +254,33 @@ def set_status(ctx: Ctx, refs: list[str], status: str) -> str:
     out = [f"{icon} {STATUS_LABEL[status].capitalize()}:", *lines]
     if bad:
         out.append(f"(Nggak ketemu: {', '.join(bad)})")
+    if when is not None and status in ("rejected", "ignored"):
+        out.append("(Tanggalnya kuabaikan: lowongan ini nggak dilanjutkan.)")
+        when = None
+    if when is not None:
+        return "\n".join(out) + "\n\n" + deadline_tasks(ctx, jobs, status, when)
     if status == "applied":
-        out.append('Semoga lolos! Kalau dipanggil, balas "wawancara <nomor>".')
+        out.append('Semoga lolos! Kalau dipanggil, balas "wawancara <nomor> <tanggal jam>".')
+    elif status == "saved":
+        out.append('Mau diingatkan tenggatnya? Balas mis. "simpan <nomor> tenggat 15 Des".')
     out.append(UNDO_HINT)
     return "\n".join(out)
+
+
+def deadline_tasks(ctx: Ctx, jobs: list[JobListing], status: str, when: "When") -> str:
+    """J-10: tenggat lamaran / jadwal wawancara -> to-do (muncul di ringkasan pagi; berjam -> pengingat)."""
+    from app.tasks.parsing import TaskDraft, default_date_for_time
+    from app.tasks.service import add_tasks
+
+    day = when.date
+    if day is None and when.time is not None:
+        day = default_date_for_time(when.time, ctx.now.astimezone(WIB), when.day_shift)
+    if day is not None and day < ctx.today:
+        return f"⚠️ Tanggal {tgl(day)} sudah lewat, jadi nggak kubikin to-do. {UNDO_HINT}"
+    prefix = "Wawancara" if status == "interview" else "Tenggat lamaran"
+    drafts = [TaskDraft(f"{prefix}: {j.title} — {j.company or '?'}"[:150], day, when.time,
+                        notes=clean_url(j.url) or None) for j in jobs]
+    return add_tasks(ctx, drafts)
 
 
 # --- undo ---------------------------------------------------------------------------

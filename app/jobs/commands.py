@@ -1,7 +1,8 @@
 """Perintah lowongan dari chat. Dikenali KODE sebelum LLM (deterministik, tidak menambah token tiap pesan):
 
 - "simpan 2", "lamar 1, 3", "abaikan 3", "wawancara #12", "ditolak 2" (J-08; nomor = digest terakhir,
-  #id = lowongan mana pun)
+  #id = lowongan mana pun); boleh diakhiri tanggal: "simpan 2 tenggat 15 Des", "wawancara 1 Jumat jam 10"
+  -> to-do (J-10)
 - "lowongan" / "loker" (digest terakhir), "lowongan lain" (skor 50-69), "lamaran" / "lowongan tersimpan",
   "cek lowongan" (status sumber)
 - profil (J-01/J-02): "profil kerja", "tambah skill X", "hapus skill X", "tambah posisi X", "hapus posisi X",
@@ -31,6 +32,7 @@ from app.jobs.profile import (
 )
 from app.jobs.service import digest_view, others_view, saved_view, set_status, stats_view
 from app.llm.base import LLMError, LLMProvider, ToolSpec
+from app.when import When, parse_when
 
 STATUS_WORDS = {
     "simpan": "saved", "tertarik": "saved", "save": "saved",
@@ -42,9 +44,16 @@ STATUS_WORDS = {
 _REF = r"#?\d{1,5}"
 STATUS_RE = re.compile(
     rf"^(?P<verb>{'|'.join(sorted(map(re.escape, STATUS_WORDS), key=len, reverse=True))})\s+"
-    rf"(?:lowongan\s+|loker\s+|no\.?\s*|nomor\s+)?(?P<refs>{_REF}(?:\s*(?:,|dan|&|\s)\s*{_REF})*)\s*[.!]?$",
+    rf"(?:lowongan\s+|loker\s+|no\.?\s*|nomor\s+)?(?P<refs>{_REF}(?:\s*(?:,|dan|&|\s)\s*{_REF})*)"
+    r"(?P<rest>\s*,?\s*[^\d#\s,].*?)?\s*[.!]?$",
     re.I,
 )
+# J-10: kata pengisi yang boleh mengapit tanggal tenggat/wawancara ("lamar 1 tenggat 15 Des",
+# "wawancara 2 Jumat jam 10"). Sisa teks di luar ini = bukan perintah lowongan.
+_DEADLINE_FILLER = {
+    "tenggat", "deadline", "batas", "akhir", "paling", "lambat", "pada", "hari", "sampai", "sebelum", "s/d",
+    "sd", "ditutup", "tutup", "dijadwalkan", "jadwal", "jadwalnya", "tanggal", "tgl", "jam", "pukul",
+}
 _JOB_WORD_RE = re.compile(r"(?<!\w)(?:lowongan|loker|lamaran|job\s*alert)(?!\w)", re.I)
 _PROFILE_SHOW_RE = re.compile(r"^(?:lihat\s+|cek\s+|tampilkan\s+)?profil(?:e)?(?:\s+(?:cv|kerja|lowongan|karier|karir))?\s*\??$", re.I)
 _LIST_EDIT_RE = re.compile(
@@ -191,6 +200,19 @@ def update_from_cv(ctx: Ctx, raw: str, llm: LLMProvider | None, on_llm_error: An
             f"{PROFILE_HINT}\n{UNDO_HINT}{note}")
 
 
+def deadline_when(rest: str, today: Any) -> When | None:
+    """Tanggal/jam di ekor perintah status ("tenggat 15 Des", "Jumat jam 10"). None bila ekornya bukan
+    (hanya) ungkapan waktu, supaya kalimat lain tidak dibajak jadi perintah lowongan."""
+    w = parse_when(rest, today, prefer_past=False)
+    if w.date is None and w.time is None:
+        return None
+    left = rest
+    for a, b in sorted(w.spans, reverse=True):
+        left = left[:a] + " " + left[b:]
+    words = [x for x in re.split(r"[\s,:.]+", left.lower()) if x]
+    return w if all(x in _DEADLINE_FILLER for x in words) else None
+
+
 def route(ctx: Ctx, text: str, llm: LLMProvider | None, sources: dict[str, bool],
           on_llm_error: Any = None) -> tuple[str, str] | None:
     """(intent, balasan) bila pesan adalah perintah lowongan/profil; None = bukan."""
@@ -201,8 +223,9 @@ def route(ctx: Ctx, text: str, llm: LLMProvider | None, sources: dict[str, bool]
     m = STATUS_RE.match(t)
     if m:
         refs = re.findall(_REF, m.group("refs"))
-        if all(r.startswith("#") or int(r) <= 20 for r in refs):
-            return "job_status", set_status(ctx, refs, STATUS_WORDS[m.group("verb").lower()])
+        when = deadline_when(m.group("rest"), ctx.today) if m.group("rest") else None
+        if all(r.startswith("#") or int(r) <= 20 for r in refs) and (not m.group("rest") or when is not None):
+            return "job_status", set_status(ctx, refs, STATUS_WORDS[m.group("verb").lower()], when)
     if _PROFILE_SHOW_RE.match(t):
         return "job_profile", f"{profile_view(get_profile(ctx.session))}\n\n{PROFILE_HINT}"
     m = _LIST_EDIT_RE.match(t)

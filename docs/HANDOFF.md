@@ -152,6 +152,8 @@ minimal IDR 500.000 (menurut dokumen Google dikembalikan jika tidak terpakai saa
 - [x] Bot Telegram dibuat (BotFather) dan sudah menekan Start. Token tersimpan di password manager pengguna (JANGAN ditempel di chat/repo).
 - [x] Neon: project "asisten pribadi" (Free plan), branch `production`, string pooled sudah ada.
 - [ ] Neon: RESET PASSWORD role `neondb_owner` (password lama sempat terlihat di chat). Buat branch `dev` dan ambil string pooled-nya.
+- [x] 4 Des 2026: branch `dev` lama HILANG (kemungkinan kedaluwarsa otomatis; ada kolom Expires di Neon). Dibuat ulang
+  dari production (Current data, tanpa kedaluwarsa); TEST_DATABASE_URL di .env diganti; revisi 0006_sprint5.
 - [x] GitHub: repo privat `assistant-agent` (akun hariyol20). Kode belum ada.
 - [ ] Vercel: belum punya akun (login Google gagal "account not found"). Daftar dengan "Continue with GitHub", paket Hobby, beri akses hanya ke repo assistant-agent.
 - [ ] OWNER_TELEGRAM_ID belum diketahui (didapat lewat mode setup: bot membalas ID pengirim saat variabel kosong).
@@ -409,7 +411,15 @@ Tes parsing wajib (fungsi kode): 25rb=25000; 20k=20000; 2,5jt=2500000; 1,8jt=180
   terakhir, angka <= 20; "#id" untuk lowongan mana pun; action_log `job_listing`, undo), "lowongan" (digest
   terakhir), "lowongan lain" (50-69, pakai #id), "lamaran" (tersimpan/dilamar/wawancara), "cek lowongan" (sumber
   aktif, jumlah 7 hari, antrean). Perintah daftar hanya untuk pesan <= 6 kata tanpa nominal (kalimat to-do berisi
-  "lamaran" tetap jadi tugas). J-09 (cover letter) dan J-10 (tenggat -> to-do) BELUM.
+  "lamaran" tetap jadi tugas). J-09 (cover letter) BELUM.
+- J-10 (dikerjakan 4 Des, setelah deploy Sprint 5): perintah status boleh diakhiri ungkapan waktu, mis.
+  "simpan 2 tenggat 15 Des", "lamar 1, 3 deadline Jumat", "wawancara 1 Jumat jam 10". Tanggal/jam diparse
+  KODE (app/when.py, arah depan; "1 Des" yang sudah lewat = tahun depan). Ekor hanya boleh berisi ungkapan
+  waktu + kata pengisi (tenggat/deadline/batas akhir/paling lambat/sebelum/pada/jam/...); selain itu bukan
+  perintah lowongan. Satu to-do per lowongan: "Tenggat lamaran: <judul> — <perusahaan>" (atau "Wawancara: ..."),
+  catatan = tautan lowongan; berjam -> pengingat T-05 ikut jalan; tanpa jam -> muncul di ringkasan pagi.
+  Tanggal lewat -> status tetap diubah, to-do tidak dibuat. abaikan/ditolak + tanggal -> tanggal diabaikan.
+  Status + to-do satu grup undo. Tanpa migrasi.
 - Provider LLM: `complete(..., max_tokens, force_tool)`; Groq `tool_choice="required"`, Gemini mode ANY.
 - Kuota (perkiraan): ekstraksi ~3-4 rb token/email, skor ~2 rb token/batch; maks. 2 panggilan LLM per tick.
   Bila 429 sering bertabrakan dengan chat, kurangi BATCH atau lewati skor saat ada ekstraksi.
