@@ -17,6 +17,7 @@ from sqlalchemy import (
     Numeric,
     SmallInteger,
     Text,
+    false,
     func,
     true,
 )
@@ -234,3 +235,34 @@ class Task(Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     series_id: Mapped[int | None] = mapped_column(BigInteger)
     source_msg_id: Mapped[str | None] = mapped_column(Text)
+
+
+# --- Sprint 4: antrean pesan proaktif (HANDOFF bagian 4 + dedup_key) ---------------
+
+
+class OutboundQueue(Base):
+    """Pesan proaktif dari tick. Satu kejadian = satu baris (dedup_key unik), jadi tick ganda atau
+    terlewat tidak membuat kiriman ganda. Jam tenang: ditahan lalu digabung ke ringkasan pagi."""
+
+    __tablename__ = "outbound_queue"
+    __table_args__ = (
+        CheckConstraint(
+            "status in ('pending', 'sending', 'sent', 'expired', 'merged')", name="outbound_queue_status_valid"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
+    # morning | reminder | evening | weekly | cycle_report | income_check | bill
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    dedup_key: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    important: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
+    ref_id: Mapped[int | None] = mapped_column(BigInteger)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="pending")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    merged_into: Mapped[int | None] = mapped_column(BigInteger)

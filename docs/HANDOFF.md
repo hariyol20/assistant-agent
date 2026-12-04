@@ -1,4 +1,4 @@
-# HANDOFF: Asisten Pribadi AI (Telegram) — status per 3 Des 2026 (Sprint 3)
+# HANDOFF: Asisten Pribadi AI (Telegram) — status per 3 Des 2026 (Sprint 4)
 
 Aturan prioritas: dokumen ini > perubahan v0.4 (di sini) > PRD v0.3 (docs/PRD-v0.3.md).
 Bagian PRD v0.3 yang tidak disebut di sini tetap berlaku (fungsional F/T/K/J, tool agent,
@@ -277,8 +277,7 @@ Tes parsing wajib (fungsi kode): 25rb=25000; 20k=20000; 2,5jt=2500000; 1,8jt=180
 - T-07 (hanya saat ditanya "hari ini"): tugas belum selesai 1-7 hari ke belakang ditawarkan pindah ke hari ini
   (pending `task_carry`, jawab ya/nggak). Dua tugas cocok saat ubah -> satu pertanyaan bernomor (`task_pick`).
 - Tugas berulang ("tiap Senin", "tiap hari", "tiap tgl 1", "tiap minggu"): dibuat di depan 14 (harian) /
-  8 (mingguan) / 6 (bulanan) kejadian. **Sprint 4: tick harus memperpanjang seri** (buat kejadian berikutnya
-  dari baris terakhir seri bila sisa kejadian open < ambang). "hapus semua olahraga" = hapus seri ke depan.
+  8 (mingguan) / 6 (bulanan) kejadian. Sprint 4: tick memperpanjang seri (bagian 11d). "hapus semua olahraga" = hapus seri ke depan.
 - Belum: pengingat proaktif (T-05), ringkasan pagi (T-06) -> Sprint 4. Kolom `remind_before_min` sudah ada.
 - Groq free `openai/gpt-oss-20b` (header 3 Des 2026): 8.000 token/menit, 1.000 permintaan/hari. Satu pesan
   ~1.750 token (prompt + 9 tool), jadi ~4 pesan/menit; lebih dari itu 429 -> otomatis pakai pola kode
@@ -308,6 +307,52 @@ Tes parsing wajib (fungsi kode): 25rb=25000; 20k=20000; 2,5jt=2500000; 1,8jt=180
   (`_last_cycle_report`, `cycle_snapshot`). Bisa dipakai ulang untuk laporan siklus otomatis (Sprint 4).
 - Sprint 4 harus: pengingat tagihan terjadwal lewat tick (H-3 bila tidak bertepatan awal siklus, dan "tagihan 3 hari
   ke depan" di ringkasan 05.00) memakai `app/finance/bills.py` (`bill_state`, `bill_lines`).
+
+## 11d. Sprint 4: jadwal berbasis tick (dikerjakan 3 Des 2026)
+- Migrasi `0005_sprint4`: `outbound_queue` (bagian 4) + `dedup_key` unik, `due_at`, `important`, `ref_id`,
+  `merged_into`; status `pending | sending | sent | expired | merged`. Kode: `app/core/jobs.py`.
+- Pola tick: (1) PRODUCER memasukkan yang sudah jatuh tempo dengan `INSERT ... ON CONFLICT (dedup_key) DO NOTHING`
+  (satu kejadian = satu baris: `morning:<tgl>`, `reminder:<task>:<due_at UTC>`, `evening:<tgl>`, `weekly:<tgl>`,
+  `cycle_report:<cycle_id>`, `income_check:<YYYY-MM>`, `bill:<bill>:<jatuh tempo>`); (2) DISPATCH mengklaim
+  baris `pending` (UPDATE bersyarat -> `sending`, commit), kirim, tandai `sent`. Kirim gagal -> kembali `pending`
+  (dicoba tick berikutnya); `sending` macet > 10 menit -> `pending`. Tick ganda/jitter/terlewat aman.
+  Error satu job tidak menghentikan job lain; tiap error dicatat `error_log` (`where_ = tick:<job>`), tick_log
+  tetap ditulis, tick membalas 500. LLM tidak dipakai. Pesan terkirim dicatat di message_log (`intent=proactive:<kind>`).
+- Ringkasan pagi (T-06, `settings.summary_time` 05:00): tugas open hari ini, jumlah tugas lewat (<= 7 hari),
+  jatah fleksibel + makan, tagihan belum lunas yang jatuh tempo <= 3 hari (termasuk yang telat). Isi disusun SAAT
+  dikirim. Bila tick pagi terlewat, dikirim di tick berikutnya sampai 22.00 (lalu kedaluwarsa).
+- Jam tenang: jendela tahan = `quiet_hours` mulai (22.00) s.d. jam ringkasan (05.00). Pesan proaktif di jendela itu
+  ditahan lalu digabung ke ringkasan pagi (bagian "🔔 Juga:"; status `merged`). Tugas prioritas tinggi (❗) =
+  "penting", boleh menembus (pertanyaan terbuka 5, sementara). **Cron Vercel `*/15 5-21` tidak memanggil tick
+  antara 21.45 dan 05.00**, jadi dalam praktik semua yang jatuh tempo malam (pengingat 21.45-05.00, termasuk tugas
+  ❗) ikut ringkasan 05.00; menembus jam tenang baru berlaku bila ada pemicu eksternal di malam hari.
+- Pengingat tugas (T-05): tugas open dengan `due_at` dan `remind_before_min` (bawaan 60) dikirim saat
+  `due_at - remind_before_min` lewat. Teks dihitung saat kirim ("⏰ 55 menit lagi: 14.00 Meeting"). Tugas dipindah
+  -> pengingat baru (kunci memuat due_at); tugas selesai/dihapus sebelum terkirim -> `expired`. Tick terlewat di
+  siang hari: masih dikirim s.d. 1 jam lewat jam tugas; pengingat malam hari ikut ringkasan pagi. Tugas yang dicatat
+  setelah jamnya lewat tidak diingatkan. Tugas tanpa jam cukup muncul di ringkasan pagi.
+- 21.00: bila hari itu belum ada pengeluaran (tx_date hari ini atau dicatat hari ini) -> satu dorongan mencatat;
+  kedaluwarsa 22.00 (tidak dibawa ke pagi).
+- Minggu 19.00: rekap pekan (Senin-Minggu): pengeluaran variabel vs porsi anggaran variabel untuk hari pekan itu
+  yang masuk siklus berjalan (anggaran snapshot x hari / panjang siklus), per kategori, sisa anggaran fleksibel
+  siklus, lalu agenda pekan depan (tugas open per hari, `_list_week`).
+- Laporan siklus (K-06), sekali per siklus (`cycle_report:<id>`): (a) siklus lalu yang baru ditutup (<= 7 hari) saat
+  siklus baru berjalan -> dikirim di tick pertama setelah "ya" mulai siklus (undo sebelum tick = tidak dikirim);
+  (b) bila belum ada kiriman: jam ringkasan pagi H-1 perkiraan siklus berikutnya (tgl 16 untuk siklus 17-an) untuk
+  siklus berjalan s.d. kemarin. Bila (b) sudah terkirim, (a) tidak diulang. Isi: `cycle_report()` di
+  `app/finance/service.py` (snapshot `cycle_budgets` + capaian tabungan; `_last_cycle_report` kini menerima siklus).
+- "Uang kiriman sudah masuk?": mulai tgl `expected_cycle_day + 1` (18), sekali per bulan, bila tidak ada pemasukan
+  10 hari terakhir dan siklus berjalan (jika ada) sudah >= 20 hari. Jatuh tempo 05.00 -> ikut ringkasan pagi.
+- Tagihan H-3 (`recurring_bills.remind_days_before`): item `bill:<id>:<jatuh tempo>` sejak H-3 bila belum lunas,
+  KECUALI siklus berjalan dimulai di rentang H-3..hari ini (pesan awal siklus sudah memuat status kos). Bila ikut
+  ringkasan pagi, isinya tidak diulang (bagian tagihan ringkasan sudah memuatnya); dikirim sendiri hanya bila
+  ringkasan hari itu sudah terkirim.
+- Seri tugas berulang (11b): tiap tick, seri dengan kejadian open (hari ini ke depan) < 7 (harian) / 4 (mingguan) /
+  3 (bulanan) ditambah dari tanggal terakhir seri sampai open = 14 / 8 / 6 lagi; jam, judul, prioritas, catatan dari
+  kejadian hidup terakhir; tanggal lampau dilewati. Seri yang semua kejadian ke depannya dihapus berhenti. Baris
+  buatan tick (`source_msg_id='tick'`) TIDAK masuk action_log: "undo" pengguna tidak membatalkannya.
+- Tes: `tests/test_sprint4.py` (31 tes). pytest penuh 326 lulus di postgres-dev; llm_smoke 20/20. Cek produksi
+  read-only: `scripts/prod_status.py` (dijalankan pengguna; tick_log, outbound_queue, error_log, seri tugas).
 
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits

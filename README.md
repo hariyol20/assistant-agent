@@ -1,7 +1,7 @@
 # assistant-agent
 
 Bot Telegram asisten pribadi (FastAPI di Vercel Hobby + Neon Postgres).
-Status: **Sprint 3** (peringatan anggaran, tagihan kos, snapshot anggaran). Sprint 0-2 (fondasi, keuangan + LLM Groq, to-do) selesai 3 Des 2026. Konteks lengkap: [docs/HANDOFF.md](docs/HANDOFF.md).
+Status: **Sprint 4** (jadwal berbasis tick: ringkasan pagi, pengingat, jam tenang, rekap, laporan siklus). Sprint 0-3 selesai 3 Des 2026. Konteks lengkap: [docs/HANDOFF.md](docs/HANDOFF.md).
 
 ## Struktur
 
@@ -26,7 +26,8 @@ app/when.py              parser tanggal/jam bersama ("besok sore", "Senin depan"
 app/tasks/parsing.py     pemecah pesan to-do, pola query/ubah tugas (KODE)
 app/tasks/service.py     tool: tambah (termasuk berulang), daftar, selesai/ubah jadwal/hapus, T-07, undo
 app/llm/                 antarmuka provider LLM: Groq (OpenAI-compatible) dan Gemini, dipilih lewat env
-app/core/jobs.py         job terjadwal berbasis "jatuh tempo" (Sprint 0: kosong)
+app/core/jobs.py         tick: producer berbasis "jatuh tempo" -> outbound_queue (dedup_key) -> dispatch
+                         (jam tenang, ringkasan pagi, pengingat T-05, 21.00, rekap Minggu, laporan siklus)
 alembic/                 migrasi skema
 scripts/set_webhook.py   setWebhook / deleteWebhook + getWebhookInfo
 vercel.json              Vercel Schedules: */15 5-21 * * * Asia/Jakarta -> POST /internal/tick
@@ -201,6 +202,23 @@ Detail keputusan: docs/HANDOFF.md bagian 11c.
 Contoh untuk dicoba di Telegram: `kos udah dibayar belum?` · `bayar kos 1.550.000` (balasan: lunas ✅) ·
 `kos udah dibayar belum?` · `undo` · `ojol 110rb` (bila siklus berjalan: peringatan Transport 85%) · `undo` ·
 `siklus lalu habis buat apa?` (setelah ada siklus yang selesai).
+
+## Sprint 4: pesan proaktif lewat tick
+
+Migrasi produksi: `.\.venv\Scripts\python.exe -m alembic upgrade head` (revisi `0005_sprint4`) SEBELUM push.
+Detail keputusan: docs/HANDOFF.md bagian 11d.
+
+Jadwal (WIB, tiba sampai ~15 menit setelahnya karena jitter): 05.00 ringkasan pagi (to-do hari ini,
+jatah harian, tagihan 3 hari ke depan, + pesan yang tertahan semalam) · pengingat tugas berjam
+(`remind_before_min`, bawaan 60 menit) · 21.00 dorongan mencatat bila hari itu belum ada pengeluaran ·
+Minggu 19.00 rekap mingguan + agenda pekan depan · laporan siklus saat siklus baru dimulai (atau 05.00
+tgl 16) · tgl 18 "Uang kiriman sudah masuk?" · tagihan H-3. Cara coba: `jam 3 sore tes pengingat`
+(dicatat lebih dari 60 menit sebelumnya) lalu tunggu pengingatnya; besok pagi cek ringkasan 05.00.
+
+```sql
+select id, kind, dedup_key, status, due_at at time zone 'Asia/Jakarta' as due_wib,
+       sent_at at time zone 'Asia/Jakarta' as sent_wib from outbound_queue order by id desc limit 20;
+```
 
 ## Cek Definition of Done Sprint 0
 

@@ -22,7 +22,7 @@ from fastapi.responses import JSONResponse  # noqa: E402
 
 from app.config import Settings, get_settings  # noqa: E402
 from app.core.handler import handle_incoming  # noqa: E402
-from app.core.jobs import run_due_jobs  # noqa: E402
+from app.core.jobs import Outbox, run_due_jobs  # noqa: E402
 from app.db import SessionFactory, get_session_factory  # noqa: E402
 from app.errors import log_error, resolve_factory  # noqa: E402
 from app.llm import build_llm  # noqa: E402
@@ -117,6 +117,7 @@ def _bearer_ok(authorization: str | None, secret: str) -> bool:
 def internal_tick(
     authorization: str | None = Header(default=None),
     settings: Settings = Depends(get_settings),
+    adapter: MessagingAdapter = Depends(get_adapter),
     factory_provider: Callable[[], SessionFactory] = Depends(get_session_factory),
 ) -> JSONResponse:
     # Vercel Schedules (target path) mengirim "Authorization: Bearer <CRON_SECRET>".
@@ -129,12 +130,18 @@ def internal_tick(
     session_factory: SessionFactory | None = None
     try:
         session_factory = factory_provider()
+        # Mode setup (OWNER_TELEGRAM_ID kosong): antrean diisi tapi belum dikirim ke siapa pun.
+        outbox = None if settings.setup_mode else Outbox(adapter, settings.owner_telegram_id)
         with session_factory() as session:
-            run_due_jobs(session, started_at)
+            errors = run_due_jobs(session, started_at, outbox)
             session.add(
                 TickLog(started_at=started_at, duration_ms=int((time.perf_counter() - t0) * 1000))
             )
             session.commit()
+        for name, exc in errors:
+            log_error(session_factory, settings, f"tick:{name}", exc)
+        if errors:
+            return JSONResponse({"ok": False}, status_code=500)
         return JSONResponse({"ok": True})
     except Exception as exc:
         log_error(session_factory or resolve_factory(factory_provider), settings, "internal/tick", exc)

@@ -533,17 +533,9 @@ def spending_summary(ctx: Ctx, period: str = "this_cycle", group_by: str = "cate
     start, end, label = rng
     s = ctx.session
     in_range = (Transaction.tx_date >= start) & (Transaction.tx_date <= end)
-    rows = s.execute(
-        select(Category.name, Category.kind, func.sum(Transaction.amount))
-        .join(Category, Transaction.category_id == Category.id)
-        .where(_live_expense(), in_range)
-        .group_by(Category.name, Category.kind)
-        .order_by(func.sum(Transaction.amount).desc())
-    ).all()
-    variable = [(n, int(a)) for n, k, a in rows if k == "variable"]
-    others = [(n, int(a)) for n, k, a in rows if k != "variable"]
+    variable, others = spending_by_category(s, start, end)
     total = sum(a for _, a in variable)
-    if not rows:
+    if not variable and not others:
         return f"Belum ada pengeluaran — {label}."
     if period == "last_cycle" and group_by != "top_items":
         return _last_cycle_report(s, label, variable, others, total)
@@ -565,6 +557,26 @@ def spending_summary(ctx: Ctx, period: str = "this_cycle", group_by: str = "cate
     return "\n".join(lines)
 
 
+def spending_by_category(s: Session, start: date, end: date) -> tuple[list[tuple[str, int]], list[tuple[str, int]]]:
+    """Pengeluaran hidup per kategori dalam rentang: (variabel, lainnya), terbesar dulu."""
+    rows = s.execute(
+        select(Category.name, Category.kind, func.sum(Transaction.amount))
+        .join(Category, Transaction.category_id == Category.id)
+        .where(_live_expense(), Transaction.tx_date >= start, Transaction.tx_date <= end)
+        .group_by(Category.name, Category.kind)
+        .order_by(func.sum(Transaction.amount).desc(), Category.name)
+    ).all()
+    variable = [(n, int(a)) for n, k, a in rows if k == "variable"]
+    others = [(n, int(a)) for n, k, a in rows if k != "variable"]
+    return variable, others
+
+
+def cycle_report(s: Session, cyc: BudgetCycle, end: date, label: str) -> str:
+    """Laporan satu siklus (tanggal mulai s.d. `end`) dibanding snapshot anggaran siklus itu."""
+    variable, others = spending_by_category(s, cyc.start_date, end)
+    return _last_cycle_report(s, label, variable, others, sum(a for _, a in variable), cyc)
+
+
 def cycle_snapshot(s: Session, cycle_id: int) -> dict[str, int]:
     """Anggaran per kategori (nama -> nominal) SAAT siklus itu berjalan (tabel cycle_budgets),
     bukan anggaran sekarang: perbandingan siklus lalu tetap valid walau anggaran diubah."""
@@ -583,8 +595,8 @@ def last_closed_cycle(s: Session) -> BudgetCycle | None:
 
 
 def _last_cycle_report(s: Session, label: str, variable: list[tuple[str, int]], others: list[tuple[str, int]],
-                       total: int) -> str:
-    cyc = last_closed_cycle(s)
+                       total: int, cyc: BudgetCycle | None = None) -> str:
+    cyc = cyc if cyc is not None else last_closed_cycle(s)
     snap = cycle_snapshot(s, cyc.id) if cyc is not None else {}
     kinds = {c.name: c.kind for c in all_categories(s)}
     var_budget = sum(a for n, a in snap.items() if kinds.get(n) == "variable")

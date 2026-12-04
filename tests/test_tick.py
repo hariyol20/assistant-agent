@@ -45,6 +45,6 @@ def test_tick_error_dicatat_dan_500(client, session_factory, monkeypatch):
     with session_factory() as s:
         errors = s.scalars(select(ErrorLog)).all()
         ticks = s.scalars(select(TickLog)).all()
-    assert [e.where_ for e in errors] == ["internal/tick"]
+    assert [e.where_ for e in errors] == ["tick:rusak"]
     assert "job sengaja gagal" in errors[0].message
-    assert ticks == []
+    assert len(ticks) == 1  # tick tetap tercatat; job lain tetap jalan

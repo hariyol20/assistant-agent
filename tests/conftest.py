@@ -35,7 +35,7 @@ CRON_SECRET = "cron_secret_1234567890"
 TABLES = [
     "message_log", "tick_log", "error_log", "action_log", "transactions",
     "cycle_budgets", "budget_cycles", "categories", "settings", "tasks",
-    "bill_payments", "recurring_bills", "budget_alerts",
+    "bill_payments", "recurring_bills", "budget_alerts", "outbound_queue",
 ]
 DB_FIXTURES = {"session_factory", "client", "make_client", "talk"}
 
