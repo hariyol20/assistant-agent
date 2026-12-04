@@ -4,3 +4,5 @@ httpx==0.29.0
 SQLAlchemy==2.0.58
 psycopg[binary]==3.3.9
 pydantic-settings==2.16.3
+# Sprint 5: teks CV dari PDF (murni Python).
+pypdf==7.2.0

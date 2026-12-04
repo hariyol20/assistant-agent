@@ -23,7 +23,7 @@ from app.config import Settings, get_settings
 from app.db import get_session_factory, normalize_db_url
 from app.finance.seed import seed_defaults
 from app.llm.base import LLMError, LLMProvider, LLMResult, ToolCall, ToolSpec
-from app.main import app, get_adapter, get_llm
+from app.main import app, get_adapter, get_job_search, get_llm
 from app.messaging.telegram import TelegramAdapter
 
 OWNER_ID = 111
@@ -36,6 +36,7 @@ TABLES = [
     "message_log", "tick_log", "error_log", "action_log", "transactions",
     "cycle_budgets", "budget_cycles", "categories", "settings", "tasks",
     "bill_payments", "recurring_bills", "budget_alerts", "outbound_queue",
+    "job_profile", "job_listings", "job_emails", "job_runs",
 ]
 DB_FIXTURES = {"session_factory", "client", "make_client", "talk"}
 
@@ -100,12 +101,15 @@ class FakeLLM(LLMProvider):
     def __init__(self) -> None:
         self.queue: list[LLMResult | Exception] = []
         self.prompts: list[str] = []
+        self.systems: list[str] = []
 
     def push_calls(self, *calls: tuple[str, dict[str, Any]], text: str | None = None) -> None:
         self.queue.append(LLMResult([ToolCall(n, a) for n, a in calls], text))
 
-    def complete(self, system: str, user_text: str, tools: list[ToolSpec]) -> LLMResult:
+    def complete(self, system: str, user_text: str, tools: list[ToolSpec],
+                 max_tokens: int = 1024, force_tool: bool = False) -> LLMResult:
         self.prompts.append(user_text)
+        self.systems.append(system)
         if not self.queue:
             raise LLMError("fake: antrean kosong")
         item = self.queue.pop(0)
@@ -183,7 +187,7 @@ def fake_tg() -> FakeTelegram:
 def make_client(
     session_factory: sessionmaker[Session], fake_tg: FakeTelegram, fake_llm: FakeLLM
 ) -> Iterator[Callable[..., TestClient]]:
-    def factory(use_llm: bool = False, **overrides: Any) -> TestClient:
+    def factory(use_llm: bool = False, job_search: Any = None, **overrides: Any) -> TestClient:
         values: dict[str, Any] = {
             "telegram_bot_token": BOT_TOKEN,
             "telegram_webhook_secret": WEBHOOK_SECRET,
@@ -204,6 +208,8 @@ def make_client(
         app.dependency_overrides[get_adapter] = lambda: adapter
         app.dependency_overrides[get_session_factory] = lambda: (lambda: session_factory)
         app.dependency_overrides[get_llm] = lambda: (fake_llm if use_llm else None)
+        # Tick di tes: tanpa sumber lowongan (jangan pernah memanggil Gmail/Remotive/Jooble sungguhan).
+        app.dependency_overrides[get_job_search] = lambda: job_search
         return TestClient(app)
 
     yield factory

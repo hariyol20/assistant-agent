@@ -15,6 +15,11 @@ class IncomingMessage:
     text: str | None  # None = bukan pesan teks (stiker, foto, dll.)
     chat_id: str = ""  # tujuan balasan; di chat private sama dengan sender_id
     is_private: bool = True
+    # Dokumen (Sprint 5: CV PDF). file_id hanya berarti bagi adapter kanalnya (download_file).
+    file_id: str | None = None
+    file_name: str | None = None
+    file_mime: str | None = None
+    file_size: int | None = None
 
 
 class MessagingAdapter(ABC):
@@ -31,3 +36,7 @@ class MessagingAdapter(ABC):
     @abstractmethod
     def send_text(self, recipient_id: str, text: str) -> list[str]:
         """Kirim teks (dipecah bila perlu). Mengembalikan id pesan terkirim."""
+
+    def download_file(self, file_id: str, max_bytes: int) -> bytes | None:
+        """Isi dokumen dari pesan masuk. None bila lebih besar dari max_bytes."""
+        raise NotImplementedError

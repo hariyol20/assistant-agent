@@ -1,4 +1,4 @@
-# HANDOFF: Asisten Pribadi AI (Telegram) — status per 3 Des 2026 (Sprint 4)
+# HANDOFF: Asisten Pribadi AI (Telegram) — status per 4 Des 2026 (Sprint 5)
 
 Aturan prioritas: dokumen ini > perubahan v0.4 (di sini) > PRD v0.3 (docs/PRD-v0.3.md).
 Bagian PRD v0.3 yang tidak disebut di sini tetap berlaku (fungsional F/T/K/J, tool agent,
@@ -26,7 +26,10 @@ Target biaya Rp0.
 12. Pemasukan dasar tetap Rp5.729.000. Pemasukan tambahan tidak pasti: dicatat `income_kind='extra'`, tidak mengubah anggaran dasar; agent bertanya sekali "masuk ke mana: tabungan, cadangan, atau jatah biasa?".
 13. Logika siklus minimal masuk **Sprint 1** (bukan Sprint 3).
 14. Database: **Postgres (Neon)**, bukan SQLite (serverless tidak punya disk persisten).
-15. Skill CV: SQL (MySQL), Python, R Studio, Google Data Studio (kini Looker Studio), Power BI. Statistika/ML belum disebut (tanya di Sprint 5). Power BI dan Looker Studio dihitung sebagai skill visualisasi yang cocok saat skor lowongan.
+15. Skill CV: SQL (MySQL), Python, R Studio, Google Data Studio (kini Looker Studio), Power BI, **Statistika dan Machine Learning** (dijawab 4 Des 2026). Power BI dan Looker Studio dihitung sebagai skill visualisasi yang cocok saat skor lowongan.
+16. Gmail dibaca lewat **IMAP + App Password** (bukan OAuth), read-only dijaga kode (4 Des 2026).
+17. Sumber API lowongan: **Remotive** (tanpa key, remote saja) dan **Jooble** (key per domain negara, opsional) (4 Des 2026).
+18. Sprint 5 dikerjakan sekaligus sampai skor + digest 08.00 (Sprint 6 tidak dipisah) (4 Des 2026).
 
 ## 3. Profil keuangan (anak kos)
 Pemasukan Rp5.729.000 per siklus; uang masuk sekitar tgl 16-18, jadi siklus BUKAN tgl 1.
@@ -354,6 +357,66 @@ Tes parsing wajib (fungsi kode): 25rb=25000; 20k=20000; 2,5jt=2500000; 1,8jt=180
 - Tes: `tests/test_sprint4.py` (31 tes). pytest penuh 326 lulus di postgres-dev; llm_smoke 20/20. Cek produksi
   read-only: `scripts/prod_status.py` (dijalankan pengguna; tick_log, outbound_queue, error_log, seri tugas).
 
+## 11e. Sprint 5: lowongan kerja (dikerjakan 4 Des 2026; mencakup rencana Sprint 5-6)
+- Migrasi `0006_sprint5`: `job_profile` (satu baris id=1), `job_listings` (PRD 11 + url_normalized, dedup_key,
+  email_date; tambahan work_mode, job_type, snippet, stage, filter_reason, score_by, score_attempts, digest_date,
+  digest_no, status_at; `url` TIDAK unik), `job_emails` (email label yang sudah diambil; isi dikosongkan setelah
+  diekstrak), `job_runs` (kunci pengambilan sumber per jam/hari). Kode: `app/jobs/`.
+- Dedup: indeks unik parsial `url_normalized` (URL tanpa parameter tracking; LinkedIn -> /jobs/view/<id>, Indeed ->
+  viewjob?jk=; tautan redirect email `click.*` dibiarkan utuh) DAN `dedup_key` lower(company|title|location)
+  (tanpa PT/Tbk/tanda baca; NULL bila perusahaan kosong). Insert `ON CONFLICT DO NOTHING` tanpa target = kena
+  salah satu indeks -> dobel. Redirect tidak pernah diikuti (tanpa scraping).
+- Profil (J-01/J-02): bawaan = skill keputusan 15 + posisi & preferensi PRD bagian 9 (Jakarta/Bekasi/Remote,
+  onsite/hybrid/remote, full-time/kontrak, junior 0-2 tahun, usia <= 14 hari). CV PDF lewat dokumen Telegram
+  (<= 5 MB, pypdf, 5 halaman) atau "cv: <teks>". Kontak (nama di baris pertama, email, HP, alamat, NIK, tanggal
+  lahir, tautan) dibuang KODE sebelum ke LLM; isi CV tidak disimpan. LLM `save_profile` (tanpa tool tulis): skill
+  hanya diterima bila tertulis di CV, posisi hanya yang cocok pola peran data; skill DIGABUNG dengan profil (tidak
+  mengganti). Tautan portofolio (GitHub/Kaggle/dll.) dideteksi kode, tidak dikirim ke LLM. Koreksi lewat perintah
+  ("tambah/hapus skill|posisi|lokasi", "gaji minimal 6jt", "hindari sales", "portofolio ...", "ringkasan profil: ...").
+  Semua perubahan profil di action_log (`job_profile`, undo).
+- Sumber: (1) Gmail IMAP `imap.gmail.com:993`, label `GMAIL_LABEL` dibuka EXAMINE (readonly) + BODY.PEEK, email
+  3 hari terakhir yang belum ada di job_emails, maks. 10 per jalan, sekali per jam (`gmail:<YYYYMMDDHH WIB>`).
+  (2) Remotive `GET /api/remote-jobs?category=data&limit=100` sekali sehari (dokumen: maks 4x/hari; wajib sebut
+  sumber + tautan Remotive: digest menulis "(via Remotive)" + URL Remotive; data tidak diteruskan ke pihak ketiga).
+  (3) Jooble `POST https://<JOOBLE_HOST>/api/<key>` 3 kueri/hari (data analyst Jakarta, data scientist Jakarta, data
+  analyst Bekasi); BELUM terverifikasi id.jooble.org dan cakupan Indonesia (dokumen hanya menyebut key per domain
+  negara, 100 request/hari). Sumber gagal = error job `tick:jobs_gmail` / `tick:jobs_api` (tick 500), dicoba
+  jam/hari berikutnya (bukan tiap tick).
+- Ekstraksi email (HANDOFF 5, prompt injection): HTML -> teks, tautan diganti penanda [L1].. (tautan
+  unsubscribe/medsos dibuang). Satu email per tick ke LLM `report_jobs` (force tool, satu-satunya tool, hanya
+  melaporkan). Validasi kode: penanda harus ada (URL diambil dari daftar kode), judul harus muncul di email,
+  perusahaan/lokasi/gaji/"x hari lalu" yang tidak muncul dibuang, penanda yang tersalin ke teks dibuang. LLM gagal
+  -> coba tick berikutnya; 3 kali -> heuristik (teks tautan yang mirip judul peran data). Uji email LinkedIn asli
+  (4 Des): LLM sempat memilih tautan navigasi (mynetwork) -> tautan navigasi LinkedIn/app store dibuang dari daftar,
+  dan penanda yang menempel di baris judul (teks sebelum penanda = judul) MENANG atas pilihan LLM. Karakter tak
+  terlihat pengisi pratinjau (U+034F dll.) dibuang (email LinkedIn ~1.000 -> ~680 karakter). Tanggal: "2 hari lalu"
+  relatif tanggal email; kosong -> email_date.
+- Filter KODE (`app/jobs/filter.py`, sebelum LLM): judul peran data (atau posisi profil); tolak senior/sr/lead/
+  manager/head/principal/director/vp/chief/supervisor/kepala/architect, magang, part-time/freelance, pengalaman
+  minimum > 2 tahun (angka + konteks "pengalaman/experience"; rentang pakai angka terkecil), lokasi di luar
+  preferensi (kosong atau "Indonesia" saja = lolos), remote yang wilayahnya tidak menerima Indonesia
+  (Worldwide/Asia/APAC/Indonesia/UTC+5..9 = lolos), usia > 14 hari, kata yang dihindari (kata utuh), gaji Rupiah
+  yang maksimumnya < gaji minimum. Yang ditolak tetap disimpan (stage `filtered`, `filter_reason`) agar dedup jalan.
+- Skor (J-04): batch 6 per tick ke LLM `score_jobs` (force tool) berisi profil (tanpa kontak) + judul/perusahaan/
+  lokasi/mode/gaji/potongan 450 karakter. LLM memberi nilai per komponen; KODE memotong ke batas rubrik (30/30/20/
+  15/5) dan menjumlahkan. Alasan maks 120 karakter tanpa tautan. Lowongan yang gagal/terlewat 2 kali -> skor
+  kode (`score_by='code'`). Tanpa LLM: skor kode langsung.
+- Digest (J-05/J-07): producer `queue_job_digest` di JOBS: Senin-Sabtu sejak 08.00 (selama siang), sekali sehari
+  (`job_digest:<tgl>`), hanya bila ada skor >= 70 yang belum pernah dikirim; top 5 (skor, lalu terbaru). Lowongan
+  ditandai digest_date/digest_no saat antre (tanpa kedaluwarsa). Isi: judul, perusahaan (via sumber API),
+  lokasi · mode · gaji, tanggal posting (atau tanggal email), skor, alasan, tautan bersih + jumlah skor 50-69.
+- Chat (pola KODE sebelum LLM, tidak menambah token): "simpan/lamar/abaikan/wawancara/ditolak <n>" (nomor digest
+  terakhir, angka <= 20; "#id" untuk lowongan mana pun; action_log `job_listing`, undo), "lowongan" (digest
+  terakhir), "lowongan lain" (50-69, pakai #id), "lamaran" (tersimpan/dilamar/wawancara), "cek lowongan" (sumber
+  aktif, jumlah 7 hari, antrean). Perintah daftar hanya untuk pesan <= 6 kata tanpa nominal (kalimat to-do berisi
+  "lamaran" tetap jadi tugas). J-09 (cover letter) dan J-10 (tenggat -> to-do) BELUM.
+- Provider LLM: `complete(..., max_tokens, force_tool)`; Groq `tool_choice="required"`, Gemini mode ANY.
+- Kuota (perkiraan): ekstraksi ~3-4 rb token/email, skor ~2 rb token/batch; maks. 2 panggilan LLM per tick.
+  Bila 429 sering bertabrakan dengan chat, kurangi BATCH atau lewati skor saat ada ekstraksi.
+- Tes: `tests/test_jobs_units.py` (fungsi murni, IMAP/API tiruan) + `tests/test_sprint5.py` (DB dev). Uji LLM
+  sungguhan (contoh sintetis, termasuk injeksi di email): `scripts/jobs_smoke.py`. `scripts/prod_status.py` kini
+  menampilkan ringkasan lowongan, job_emails, job_runs.
+
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
 - Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python
@@ -361,13 +424,15 @@ Tes parsing wajib (fungsi kode): 25rb=25000; 20k=20000; 2,5jt=2500000; 1,8jt=180
 - Telegram setWebhook dan batas bot: https://core.telegram.org/bots/api#setwebhook , https://core.telegram.org/bots/faq
 - Neon: jika error `channel_binding`, hapus `&channel_binding=require` dari string dan pertahankan `sslmode=require`.
 - ToS data free tier LLM (Gemini/Groq) sebelum mengirim data keuangan/CV.
+- Jooble: apakah id.jooble.org punya API dan cakupan Indonesia (https://jooble.org/api/about). Remotive: https://github.com/remotive-com/remote-jobs-api
+- Gmail App Password tetap didukung untuk akun pribadi dengan Verifikasi 2 langkah (Google: https://support.google.com/accounts/answer/185833).
 - WhatsApp (jika dilanjutkan): https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing
 
 ## 13. Pertanyaan terbuka
 1. ~~LLM utama: Gemini free atau Groq free.~~ Groq free (3 Des 2026).
-2. Statistika/ML masuk profil CV? (tanya di Sprint 5)
+2. ~~Statistika/ML masuk profil CV?~~ Ya, keduanya (4 Des 2026).
 3. Kalibrasi anggaran 879.000 setelah satu siklus penuh; angka listrik 150.000 masih estimasi.
-4. Gmail: IMAP App Password atau OAuth "In production" (Sprint 5).
+4. ~~Gmail: IMAP App Password atau OAuth?~~ IMAP App Password (4 Des 2026).
 5. Kriteria pengingat "penting" yang boleh menembus jam tenang.
 
 ## 14. Preferensi kerja pengguna (untuk CLAUDE.md)

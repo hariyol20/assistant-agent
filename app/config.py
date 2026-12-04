@@ -39,7 +39,16 @@ class Settings(BaseSettings):
     gemini_api_key: SecretStr = SecretStr("")
     llm_timeout_seconds: float = 15.0
 
-    @field_validator("owner_telegram_id", "public_base_url", mode="before")
+    # Lowongan (Sprint 5). Gmail lewat IMAP + App Password, dibaca READ-ONLY oleh kode.
+    gmail_address: str = ""
+    gmail_app_password: SecretStr = SecretStr("")
+    gmail_label: str = "Lowongan"
+    # Jooble: key berlaku per domain negara (mis. id.jooble.org). Kosong = sumber dilewati.
+    jooble_api_key: SecretStr = SecretStr("")
+    jooble_host: str = "id.jooble.org"
+    remotive_enabled: bool = True
+
+    @field_validator("owner_telegram_id", "public_base_url", "gmail_address", "jooble_host", mode="before")
     @classmethod
     def _strip(cls, value: object) -> str:
         return str(value or "").strip()
@@ -58,6 +67,8 @@ class Settings(BaseSettings):
             self.cron_secret.get_secret_value(),
             self.groq_api_key.get_secret_value(),
             self.gemini_api_key.get_secret_value(),
+            self.gmail_app_password.get_secret_value(),
+            self.jooble_api_key.get_secret_value(),
         ]
         for url in values[:2]:
             password = _password_of(url)

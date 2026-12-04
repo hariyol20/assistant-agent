@@ -1,13 +1,15 @@
-"""Agent: pesan -> tool -> balasan. Modul keuangan (Sprint 1) dan to-do & jadwal (Sprint 2).
+"""Agent: pesan -> tool -> balasan. Modul keuangan (Sprint 1), to-do & jadwal (Sprint 2), lowongan (Sprint 5).
 
 Urutan: (1) jawaban atas pertanyaan tertunda (ya/batal/nominal), (2) "undo",
-(3) LLM memilih tool, (4) cadangan pengenal pola KODE bila LLM tidak ada/gagal.
+(3) perintah lowongan/profil (pola KODE, app/jobs/commands.py), (4) LLM memilih tool,
+(5) cadangan pengenal pola KODE bila LLM tidak ada/gagal.
 Output LLM tidak dipercaya mentah: nominal harus cocok dengan nominal yang
 benar-benar ada di pesan, tanggal/jam harus berasal dari ungkapan di pesan, dan
 kategori harus ada di database. Tanggal/jam to-do dihitung app/when.py (prefer_past=False).
 """
 
 import re
+from collections.abc import Callable
 from datetime import date, datetime
 from typing import Any
 
@@ -47,6 +49,7 @@ from app.finance.service import (
     spending_summary,
     undo_last,
 )
+from app.jobs import commands as job_commands
 from app.llm.base import LLMError, LLMProvider, ToolCall, ToolSpec
 from app.tasks.parsing import (
     TASK_ACTIONS,
@@ -80,7 +83,9 @@ HELP = (
     '• cek: "sisa jatah harian berapa?", "bulan ini paling banyak habis buat apa?"\n'
     '• anggaran/siklus: "anggaran transport jadi 150rb", "kiriman masuk 5.729.000"\n'
     '• tagihan kos: "bayar kos 1.550.000" (otomatis lunas), "kos udah dibayar belum?"\n'
-    "Lowongan kerja menyusul di sprint berikutnya."
+    '• lowongan: digest Senin-Sabtu 08.00; balas "simpan 2", "lamar 1", "abaikan 3"; "lowongan", '
+    '"lowongan lain", "lamaran", "cek lowongan"\n'
+    '• profil kerja: "profil kerja", kirim CV (PDF), "tambah skill Tableau", "gaji minimal 6jt", "hindari sales"'
 )
 NOTHING_PENDING = "Nggak ada yang lagi nunggu jawaban kok. Mau catat apa?"
 
@@ -95,7 +100,8 @@ _OPTIONAL_CATEGORY = {"type": "string", "description": _CATEGORY_HINT}
 SYSTEM_PROMPT = """Kamu asisten pribadi pengguna lewat Telegram. Bahasa Indonesia santai, singkat.
 Zona waktu Asia/Jakarta. Mata uang Rupiah. Hari ini: {today}.
 Kamu menangani dua modul: (1) to-do & jadwal, (2) keuangan anak kos (catat pengeluaran/pemasukan,
-koreksi, undo, rekap, status anggaran/jatah harian, ubah anggaran). Lowongan kerja belum tersedia.
+koreksi, undo, rekap, status anggaran/jatah harian, ubah anggaran). Lowongan kerja punya perintah
+sendiri: bila ditanya soal lowongan/CV, balas teks singkat: ketik "lowongan" atau "profil kerja".
 
 Aturan umum:
 - Semua baca/tulis data WAJIB lewat tool. Jangan pernah menyebut angka, total, sisa, tanggal,
@@ -594,7 +600,12 @@ def respond(
             reply = undo_last(ctx)
             s.commit()
             return "undo_last", reply
-        s.commit()  # simpan pembatalan pertanyaan tertunda (jika ada)
+        routed = job_commands.route(ctx, text, llm, job_sources(settings),
+                                    job_commands.llm_error_logger(session_factory, settings))
+        s.commit()  # simpan pembatalan pertanyaan tertunda (jika ada) + perintah lowongan
+    if routed is not None:
+        intent, reply = routed
+        return intent, ("(Pertanyaan sebelumnya kuanggap batal.)\n" if outcome.dropped else "") + reply
     if not outcome.dropped and yes_no(text) is not None:
         return "chat", NOTHING_PENDING
     note = "(Pertanyaan sebelumnya kuanggap batal.)\n" if outcome.dropped else ""
@@ -620,3 +631,33 @@ def respond(
         s.commit()
     intent = "+".join(dict.fromkeys(c.name for c in calls))
     return intent, note + "\n\n".join(r for r in replies if r)
+
+
+def job_sources(settings: Settings) -> dict[str, bool]:
+    return {
+        "Gmail": bool(settings.gmail_address and settings.gmail_app_password.get_secret_value()),
+        "Remotive": settings.remotive_enabled,
+        "Jooble": bool(settings.jooble_api_key.get_secret_value()),
+    }
+
+
+def respond_file(
+    session_factory: sessionmaker[Session],
+    settings: Settings,
+    msg_id: str,
+    file_name: str,
+    mime: str,
+    fetch: Callable[[], bytes | None],
+    llm: LLMProvider | None,
+    now: datetime,
+) -> tuple[str, str]:
+    """Dokumen masuk: hanya CV PDF (J-01). Isi PDF tidak disimpan; kontak dibuang sebelum ke LLM."""
+    if mime != "application/pdf" and not file_name.lower().endswith(".pdf"):
+        return "unsupported", 'Untuk sekarang aku cuma bisa baca CV dalam PDF. Atau tempel isinya: "cv: <isi CV>".'
+    data = fetch()
+    with session_factory() as s:
+        ctx = Ctx(s, now, msg_id)
+        reply = job_commands.respond_document(ctx, file_name, mime, data, llm,
+                                              job_commands.llm_error_logger(session_factory, settings))
+        s.commit()
+    return "job_cv", reply

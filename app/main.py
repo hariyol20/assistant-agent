@@ -24,6 +24,8 @@ from app.config import Settings, get_settings  # noqa: E402
 from app.core.handler import handle_incoming  # noqa: E402
 from app.core.jobs import Outbox, run_due_jobs  # noqa: E402
 from app.db import SessionFactory, get_session_factory  # noqa: E402
+from app.jobs.collect import JobSearch  # noqa: E402
+from app.jobs.sources import GmailImap  # noqa: E402
 from app.errors import log_error, resolve_factory  # noqa: E402
 from app.llm import build_llm  # noqa: E402
 from app.llm.base import LLMProvider  # noqa: E402
@@ -54,6 +56,18 @@ def get_adapter(settings: Settings = Depends(get_settings)) -> MessagingAdapter:
 def get_llm(settings: Settings = Depends(get_settings)) -> LLMProvider | None:
     """None jika LLM_PROVIDER=none atau API key kosong (bot memakai pengenal pola kode)."""
     return build_llm(settings, client=_llm_client)
+
+
+def get_job_search(settings: Settings = Depends(get_settings),
+                   llm: LLMProvider | None = Depends(get_llm)) -> JobSearch | None:
+    """Sumber lowongan untuk tick (Sprint 5). Gmail hanya bila alamat + App Password terisi."""
+    mail = None
+    if settings.gmail_address and settings.gmail_app_password.get_secret_value():
+        mail = GmailImap(settings.gmail_address, settings.gmail_app_password.get_secret_value(),
+                         settings.gmail_label or "Lowongan")
+    return JobSearch(llm=llm, mail=mail, http=_http_client,
+                     jooble_key=settings.jooble_api_key.get_secret_value(),
+                     jooble_host=settings.jooble_host or "id.jooble.org", remotive=settings.remotive_enabled)
 
 
 @app.get("/health")
@@ -119,6 +133,7 @@ def internal_tick(
     settings: Settings = Depends(get_settings),
     adapter: MessagingAdapter = Depends(get_adapter),
     factory_provider: Callable[[], SessionFactory] = Depends(get_session_factory),
+    search: JobSearch | None = Depends(get_job_search),
 ) -> JSONResponse:
     # Vercel Schedules (target path) mengirim "Authorization: Bearer <CRON_SECRET>".
     # Pemicu eksternal cadangan cukup mengirim header yang sama.
@@ -133,7 +148,7 @@ def internal_tick(
         # Mode setup (OWNER_TELEGRAM_ID kosong): antrean diisi tapi belum dikirim ke siapa pun.
         outbox = None if settings.setup_mode else Outbox(adapter, settings.owner_telegram_id)
         with session_factory() as session:
-            errors = run_due_jobs(session, started_at, outbox)
+            errors = run_due_jobs(session, started_at, outbox, search)
             session.add(
                 TickLog(started_at=started_at, duration_ms=int((time.perf_counter() - t0) * 1000))
             )

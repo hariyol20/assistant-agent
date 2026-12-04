@@ -22,18 +22,21 @@ class GeminiProvider(LLMProvider):
         self._model = model
         self._client = client or httpx.Client(timeout=timeout)
 
-    def complete(self, system: str, user_text: str, tools: list[ToolSpec]) -> LLMResult:
+    def complete(self, system: str, user_text: str, tools: list[ToolSpec],
+                 max_tokens: int = 1024, force_tool: bool = False) -> LLMResult:
         if not self._key:
             raise LLMError("gemini: API key belum diisi")
         body: dict = {
             "systemInstruction": {"parts": [{"text": system}]},
             "contents": [{"role": "user", "parts": [{"text": user_text}]}],
-            "generationConfig": {"temperature": 0},
+            "generationConfig": {"temperature": 0},  # max_tokens diabaikan (model thinking)
         }
         if tools:
             body["tools"] = [{"functionDeclarations": [
                 {"name": t.name, "description": t.description, "parameters": t.parameters} for t in tools
             ]}]
+            if force_tool:
+                body["toolConfig"] = {"functionCallingConfig": {"mode": "ANY"}}
         url = f"{GEMINI_BASE_URL}/models/{self._model}:generateContent"
         try:
             # Key di header (bukan query string) agar tidak ikut tercatat bersama URL.

@@ -252,7 +252,7 @@ class OutboundQueue(Base):
     )
 
     id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
-    # morning | reminder | evening | weekly | cycle_report | income_check | bill
+    # morning | reminder | evening | weekly | cycle_report | income_check | bill | job_digest
     kind: Mapped[str] = mapped_column(Text, nullable=False)
     body: Mapped[str] = mapped_column(Text, nullable=False)
     dedup_key: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
@@ -266,3 +266,102 @@ class OutboundQueue(Base):
     )
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     merged_into: Mapped[int | None] = mapped_column(BigInteger)
+
+
+# --- Sprint 5: pencari kerja (PRD v0.3 bagian 11 + HANDOFF bagian 4) ----------------
+
+
+class JobProfile(Base):
+    """Profil kualifikasi (satu baris, id=1). Tidak menyimpan kontak pribadi dari CV."""
+
+    __tablename__ = "job_profile"
+    __table_args__ = (CheckConstraint("id = 1", name="job_profile_single_row"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, server_default="1")
+    summary: Mapped[str | None] = mapped_column(Text)
+    skills: Mapped[list[str] | None] = mapped_column(JsonType)
+    target_roles: Mapped[list[str] | None] = mapped_column(JsonType)
+    preferences: Mapped[dict[str, Any] | None] = mapped_column(JsonType)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class JobListing(Base):
+    """Satu lowongan. Dedup: url_normalized dan dedup_key (company|title|location), keduanya unik
+    parsial. stage = alur sistem (new -> filtered | scored); status = pilihan pengguna."""
+
+    __tablename__ = "job_listings"
+    __table_args__ = (
+        CheckConstraint("stage in ('new', 'filtered', 'scored')", name="job_listings_stage_valid"),
+        CheckConstraint(
+            "status in ('new', 'saved', 'applied', 'interview', 'rejected', 'ignored')",
+            name="job_listings_status_valid",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
+    source: Mapped[str] = mapped_column(Text, nullable=False)  # email:linkedin | remotive | jooble | ...
+    external_id: Mapped[str | None] = mapped_column(Text)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    company: Mapped[str | None] = mapped_column(Text)
+    location: Mapped[str | None] = mapped_column(Text)
+    work_mode: Mapped[str | None] = mapped_column(Text)  # onsite | hybrid | remote
+    job_type: Mapped[str | None] = mapped_column(Text)
+    salary: Mapped[str | None] = mapped_column(Text)
+    url: Mapped[str | None] = mapped_column(Text)
+    url_normalized: Mapped[str | None] = mapped_column(Text)
+    dedup_key: Mapped[str | None] = mapped_column(Text)
+    posted_at: Mapped[date | None] = mapped_column(Date)
+    email_date: Mapped[date | None] = mapped_column(Date)  # pengganti posted_at bila kosong
+    snippet: Mapped[str | None] = mapped_column(Text)
+    stage: Mapped[str] = mapped_column(Text, nullable=False, server_default="new")
+    filter_reason: Mapped[str | None] = mapped_column(Text)
+    match_score: Mapped[int | None] = mapped_column(Integer)
+    match_reason: Mapped[str | None] = mapped_column(Text)
+    score_by: Mapped[str | None] = mapped_column(Text)  # llm | code
+    score_attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="new")
+    digest_date: Mapped[date | None] = mapped_column(Date)
+    digest_no: Mapped[int | None] = mapped_column(SmallInteger)
+    found_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    scored_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    status_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class JobEmail(Base):
+    """Email label "Lowongan" yang sudah diambil lewat IMAP (read-only). body/links dikosongkan
+    setelah diekstrak."""
+
+    __tablename__ = "job_emails"
+    __table_args__ = (CheckConstraint("status in ('pending', 'done', 'error')", name="job_emails_status_valid"),)
+
+    message_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    sender: Mapped[str | None] = mapped_column(Text)
+    subject: Mapped[str | None] = mapped_column(Text)
+    received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    body: Mapped[str | None] = mapped_column(Text)
+    links: Mapped[list[str] | None] = mapped_column(JsonType)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="pending")
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    n_found: Mapped[int | None] = mapped_column(Integer)
+    last_error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class JobRun(Base):
+    """Pengambilan sumber yang sudah dijalankan (kunci per jam/hari)."""
+
+    __tablename__ = "job_runs"
+
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    ran_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    found: Mapped[int | None] = mapped_column(Integer)
+    note: Mapped[str | None] = mapped_column(Text)

@@ -15,13 +15,15 @@ Jam tenang (settings.quiet_hours, 22:00-03:00) sampai jam ringkasan pagi (settin
 menembus. Catatan: cron Vercel `*/15 5-21` (Asia/Jakarta) memang tidak memanggil tick antara
 21.45 dan 05.00, jadi semua yang jatuh tempo malam hari otomatis ikut ringkasan 05.00.
 
-Semua angka dari kode + DB; LLM tidak dipakai di tick.
+Semua angka dari kode + DB. LLM hanya dipakai modul lowongan (Sprint 5, app/jobs/collect.py) untuk
+mengekstrak email alert dan memberi skor, SETELAH pesan proaktif dikirim; digest 08.00 = producer biasa.
 """
 
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
+from typing import TYPE_CHECKING
 
 from sqlalchemy import case, func, select, update
 from sqlalchemy.orm import Session
@@ -45,11 +47,15 @@ from app.models import MessageLog, OutboundQueue, Task, Transaction
 from app.tasks.service import SERIES_COUNT, _line, _list_week, _tasks_between, due_time, hhmm, to_due_at
 from app.when import next_occurrence
 
+if TYPE_CHECKING:
+    from app.jobs.collect import JobSearch
+
 log = logging.getLogger("assistant")
 
 DueJob = Callable[[Session, datetime], None]
 
 EVENING_AT = time(21, 0)  # pengingat catat pengeluaran
+JOB_DIGEST_AT = time(8, 0)  # digest lowongan Senin-Sabtu (PRD bagian 10)
 WEEKLY_AT = time(19, 0)  # rekap mingguan (Minggu)
 BILL_LOOKAHEAD_DAYS = 3  # ringkasan pagi: tagihan dalam 3 hari ke depan
 CARRY_DAYS = 7
@@ -422,6 +428,23 @@ def morning_text(s: Session, now: datetime, merged: list[OutboundQueue]) -> str:
     return "\n".join(lines)
 
 
+def queue_job_digest(s: Session, now: datetime) -> None:
+    """J-07: Senin-Sabtu sejak 08.00, sekali sehari, hanya bila ada lowongan skor >= 70 yang belum dikirim.
+    Bila jam 08.00 belum ada, dicek lagi tiap tick s.d. jam tenang (lowongan yang baru dinilai siang hari
+    tetap dikirim hari itu). Lowongan yang masuk digest ditandai (digest_date/digest_no) saat antre."""
+    from app.jobs.service import build_digest
+
+    local, today = wib(now), today_wib(now)
+    if today.weekday() == 6 or local.time() < JOB_DIGEST_AT or not daytime(s, now):
+        return
+    key = f"job_digest:{today.isoformat()}"
+    if queued(s, key):
+        return
+    body = build_digest(s, now)
+    if body is not None:
+        enqueue(s, "job_digest", key, body, now)
+
+
 JOBS: list[DueJob] = [
     extend_series,
     queue_task_reminders,
@@ -431,6 +454,7 @@ JOBS: list[DueJob] = [
     queue_evening_nudge,
     queue_weekly_recap,
     queue_morning,
+    queue_job_digest,
 ]
 
 
@@ -534,9 +558,12 @@ def dispatch(s: Session, now: datetime, outbox: Outbox) -> int:
     return sent
 
 
-def run_due_jobs(session: Session, now_utc: datetime, outbox: Outbox | None = None) -> list[tuple[str, Exception]]:
-    """Jalankan semua producer lalu dispatch. Error satu job tidak menghentikan job lain;
-    semua error dikembalikan (dicatat ke error_log oleh endpoint, yang lalu membalas 500)."""
+def run_due_jobs(
+    session: Session, now_utc: datetime, outbox: Outbox | None = None, search: "JobSearch | None" = None,
+) -> list[tuple[str, Exception]]:
+    """Jalankan semua producer, dispatch, lalu pengumpulan lowongan (bila `search` ada). Error satu job
+    tidak menghentikan job lain; semua error dikembalikan (dicatat ke error_log oleh endpoint, yang lalu
+    membalas 500)."""
     errors: list[tuple[str, Exception]] = []
     for job in JOBS:
         try:
@@ -552,4 +579,8 @@ def run_due_jobs(session: Session, now_utc: datetime, outbox: Outbox | None = No
         except Exception as exc:
             session.rollback()
             errors.append(("dispatch", exc))
+    if search is not None:
+        from app.jobs.collect import collect
+
+        errors += collect(session, now_utc, search)
     return errors

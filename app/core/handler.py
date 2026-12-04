@@ -6,14 +6,15 @@ Hanya memakai IncomingMessage dan MessagingAdapter.send_text (tanpa detail kanal
 from datetime import UTC, datetime
 
 from app.config import Settings
-from app.core.agent import respond
+from app.core.agent import respond, respond_file
 from app.db import SessionFactory, insert_ignore
 from app.errors import log_error
 from app.llm.base import LLMProvider
 from app.messaging.base import IncomingMessage, MessagingAdapter
 from app.models import MessageLog
 
-REPLY_UNSUPPORTED = "Maaf, jenis pesan ini belum didukung. Kirim teks aja ya."
+REPLY_UNSUPPORTED = "Maaf, jenis pesan ini belum didukung. Kirim teks aja ya (atau CV dalam PDF)."
+MAX_CV_BYTES = 5 * 1024 * 1024
 REPLY_ERROR = "Waduh, ada error di sisiku. Nggak ada yang berubah; coba kirim lagi ya."
 
 
@@ -60,7 +61,18 @@ def handle_incoming(
         return "ignored_sender"
 
     # 5. Agent (to-do + keuangan). Diproses sebelum webhook membalas 200 (serverless).
-    if msg.text is None or not msg.text.strip():
+    if (msg.text is None or not msg.text.strip()) and msg.file_id:
+        try:
+            too_big = msg.file_size is not None and msg.file_size > MAX_CV_BYTES
+            intent, reply = respond_file(
+                session_factory, settings, msg.msg_id, msg.file_name or "", msg.file_mime or "",
+                (lambda: None) if too_big else (lambda: adapter.download_file(msg.file_id, MAX_CV_BYTES)),
+                llm, now or datetime.now(UTC),
+            )
+        except Exception as exc:
+            log_error(session_factory, settings, "agent:file", exc, {"msg_id": msg.msg_id})
+            intent, reply = "error", REPLY_ERROR
+    elif msg.text is None or not msg.text.strip():
         intent, reply = "unsupported", REPLY_UNSUPPORTED
     else:
         try:

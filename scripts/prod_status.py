@@ -50,6 +50,27 @@ def main() -> None:
         print("seri tugas berulang:", [tuple(map(str, r)) for r in c.execute(text(
             "select series_id, recurrence, count(*) filter (where status = 'open'), max(due_date) "
             "from tasks where series_id is not null group by 1, 2 order by 1"))])
+        if c.scalar(text("select to_regclass('job_listings') is not null")):
+            print("lowongan 7 hari (sumber, stage, jumlah):", [tuple(map(str, r)) for r in c.execute(text(
+                "select source, stage, count(*) from job_listings where found_at > now() - interval '7 days' "
+                "group by 1, 2 order by 1, 2"))])
+            print("skor (llm/code, >=70, 50-69):", tuple(map(str, c.execute(text(
+                "select count(*) filter (where score_by = 'llm'), count(*) filter (where score_by = 'code'), "
+                "count(*) filter (where match_score >= 70), count(*) filter (where match_score between 50 and 69) "
+                "from job_listings where stage = 'scored'")).one())))
+            print("alasan filter teratas:", [tuple(map(str, r)) for r in c.execute(text(
+                "select filter_reason, count(*) from job_listings where stage = 'filtered' "
+                "group by 1 order by 2 desc limit 6"))])
+            print("digest:", [tuple(map(str, r)) for r in c.execute(text(
+                "select digest_date, count(*), min(match_score) from job_listings where digest_date is not null "
+                "group by 1 order by 1 desc limit 5"))])
+            print("status pengguna:", [tuple(map(str, r)) for r in c.execute(text(
+                "select status, count(*) from job_listings where status <> 'new' group by 1"))])
+            print("job_emails (status, jumlah, percobaan maks):", [tuple(map(str, r)) for r in c.execute(text(
+                "select status, count(*), max(attempts) from job_emails group by 1"))])
+            for r in c.execute(text(f"select key, ran_at {WIB}, found, note from job_runs order by ran_at desc limit 6")):
+                print(f"   run {r[0]} {r[1]:%d/%m %H:%M} found={r[2]} {r[3] or ''}")
+            print("profil kerja tersimpan:", bool(c.scalar(text("select count(*) from job_profile"))))
 
 
 if __name__ == "__main__":

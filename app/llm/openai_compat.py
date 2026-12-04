@@ -31,7 +31,8 @@ class OpenAICompatProvider(LLMProvider):
         self._url = base_url.rstrip("/") + "/chat/completions"
         self._client = client or httpx.Client(timeout=timeout)
 
-    def complete(self, system: str, user_text: str, tools: list[ToolSpec]) -> LLMResult:
+    def complete(self, system: str, user_text: str, tools: list[ToolSpec],
+                 max_tokens: int = 1024, force_tool: bool = False) -> LLMResult:
         if not self._key:
             raise LLMError(f"{self.name}: API key belum diisi")
         body: dict = {
@@ -41,7 +42,7 @@ class OpenAICompatProvider(LLMProvider):
                 {"role": "user", "content": user_text},
             ],
             "temperature": 0,
-            "max_completion_tokens": 1024,
+            "max_completion_tokens": max_tokens,
         }
         if tools:
             body["tools"] = [
@@ -49,7 +50,7 @@ class OpenAICompatProvider(LLMProvider):
                                                   "parameters": t.parameters}}
                 for t in tools
             ]
-            body["tool_choice"] = "auto"
+            body["tool_choice"] = "required" if force_tool else "auto"
         if self._model.startswith("openai/gpt-oss"):
             body["reasoning_effort"] = "low"  # model penalaran: hemat token dan waktu
         for attempt in range(1 + RETRY_TOOL_USE_FAILED):

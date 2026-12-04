@@ -36,5 +36,7 @@ class LLMProvider(ABC):
     name: str
 
     @abstractmethod
-    def complete(self, system: str, user_text: str, tools: list[ToolSpec]) -> LLMResult:
-        """Satu giliran: prompt sistem + pesan pengguna -> panggilan tool dan/atau teks."""
+    def complete(self, system: str, user_text: str, tools: list[ToolSpec],
+                 max_tokens: int = 1024, force_tool: bool = False) -> LLMResult:
+        """Satu giliran: prompt sistem + pesan pengguna -> panggilan tool dan/atau teks.
+        force_tool: model WAJIB memanggil salah satu tool (ekstraksi/penilaian lowongan)."""

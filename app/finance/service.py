@@ -831,6 +831,10 @@ def _revert(s: Session, a: ActionLog, now: datetime) -> str | None:
         from app.tasks.service import revert_task  # impor lambat: tasks.service memakai modul ini
 
         return revert_task(s, a)
+    if a.entity in ("job_listing", "job_profile"):
+        from app.jobs.service import revert_job  # impor lambat: jobs.service memakai modul ini
+
+        return revert_job(s, a)
     if a.entity == "transaction":
         tx = s.get(Transaction, a.entity_id)
         if tx is None:

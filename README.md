@@ -1,7 +1,7 @@
 # assistant-agent
 
 Bot Telegram asisten pribadi (FastAPI di Vercel Hobby + Neon Postgres).
-Status: **Sprint 4** (jadwal berbasis tick: ringkasan pagi, pengingat, jam tenang, rekap, laporan siklus). Sprint 0-3 selesai 3 Des 2026. Konteks lengkap: [docs/HANDOFF.md](docs/HANDOFF.md).
+Status: **Sprint 5** (lowongan kerja: profil CV, Gmail label Lowongan, Remotive/Jooble, skor, digest 08.00). Sprint 0-4 selesai 3-4 Des 2026. Konteks lengkap: [docs/HANDOFF.md](docs/HANDOFF.md).
 
 ## Struktur
 
@@ -28,6 +28,10 @@ app/tasks/service.py     tool: tambah (termasuk berulang), daftar, selesai/ubah 
 app/llm/                 antarmuka provider LLM: Groq (OpenAI-compatible) dan Gemini, dipilih lewat env
 app/core/jobs.py         tick: producer berbasis "jatuh tempo" -> outbound_queue (dedup_key) -> dispatch
                          (jam tenang, ringkasan pagi, pengingat T-05, 21.00, rekap Minggu, laporan siklus)
+app/jobs/                lowongan (Sprint 5): profile (profil/CV, buang kontak), urls (dedup), filter (KODE),
+                         sources (Gmail IMAP read-only, Remotive, Jooble), extract (email -> LLM tanpa tool tulis),
+                         score (rubrik 30/30/20/15/5), collect (langkah tick), service (simpan, digest, status),
+                         commands (perintah chat: simpan/lamar/abaikan, daftar, profil)
 alembic/                 migrasi skema
 scripts/set_webhook.py   setWebhook / deleteWebhook + getWebhookInfo
 vercel.json              Vercel Schedules: */15 5-21 * * * Asia/Jakarta -> POST /internal/tick
@@ -219,6 +223,32 @@ tgl 16) · tgl 18 "Uang kiriman sudah masuk?" · tagihan H-3. Cara coba: `jam 3 
 select id, kind, dedup_key, status, due_at at time zone 'Asia/Jakarta' as due_wib,
        sent_at at time zone 'Asia/Jakarta' as sent_wib from outbound_queue order by id desc limit 20;
 ```
+
+## Sprint 5: lowongan kerja (profil CV, Gmail, Remotive, Jooble, skor, digest 08.00)
+
+Migrasi produksi: `.\.venv\Scripts\python.exe -m alembic upgrade head` (revisi `0006_sprint5`) SEBELUM push.
+Detail keputusan: docs/HANDOFF.md bagian 11e. Dependensi baru: `pypdf` (teks CV dari PDF).
+
+Persiapan (sekali, oleh pengguna; rahasia hanya di `.env` dan env Vercel, JANGAN di chat):
+1. Gmail: aktifkan Verifikasi 2 langkah, buat **Sandi aplikasi** (Akun Google > Keamanan), isi
+   `GMAIL_ADDRESS` dan `GMAIL_APP_PASSWORD` di Vercel (Settings > Environment Variables) lalu Redeploy.
+   Kode hanya membaca (EXAMINE + BODY.PEEK), tapi App Password secara teknis memberi akses penuh ke mailbox:
+   cabut di halaman Sandi aplikasi bila tidak dipakai lagi.
+2. Gmail: buat label `Lowongan` dan filter yang memberi label itu pada email dari pengirim alert
+   (mis. `jobalerts-noreply@linkedin.com`, JobStreet, Glints, Kalibrr, Indeed).
+3. Aktifkan job alert di tiap platform (kata kunci data analyst/scientist/BI, lokasi Jakarta/Bekasi/remote).
+4. Opsional: key Jooble (formulir di halaman API domain negara, mis. id.jooble.org; key berlaku per domain,
+   gratis 100 request/hari) -> `JOOBLE_API_KEY` (+ `JOOBLE_HOST` bila domainnya lain). Kosong = dilewati.
+   Remotive tidak perlu key (matikan: `REMOTIVE_ENABLED=false`).
+
+Alur tick: Gmail dicek sekali per jam (05.00-21.45), Remotive/Jooble sekali sehari; satu email diekstrak LLM
+per tick, satu batch 6 lowongan dinilai LLM per tick (hemat kuota Groq). Digest Senin-Sabtu mulai 08.00 hanya
+bila ada skor >= 70. Uji LLM sungguhan (contoh sintetis): `.\.venv\Scripts\python.exe scripts\jobs_smoke.py`.
+Cek Gmail dari laptop (login, label, jumlah email; tanpa isi/password): `.\.venv\Scripts\python.exe scripts\gmail_check.py`.
+
+Contoh di Telegram: `profil kerja` · kirim CV (PDF) · `tambah skill Tableau` · `gaji minimal 6jt` ·
+`hindari sales` · `undo` · `cek lowongan` · `lowongan` · (setelah digest) `simpan 2` · `lamar 1` ·
+`abaikan 3` · `lowongan lain` · `lamaran` · `wawancara #12`.
 
 ## Cek Definition of Done Sprint 0
 

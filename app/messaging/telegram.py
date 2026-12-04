@@ -75,6 +75,7 @@ class TelegramAdapter(MessagingAdapter):
         chat = message.get("chat") or {}
         sender = message.get("from") or {}
         text = message.get("text")
+        doc = message.get("document") if isinstance(message.get("document"), dict) else {}
         return [
             IncomingMessage(
                 channel=self.channel,
@@ -83,6 +84,10 @@ class TelegramAdapter(MessagingAdapter):
                 text=text if isinstance(text, str) else None,
                 chat_id=str(chat.get("id", "")),
                 is_private=chat.get("type") == "private",
+                file_id=str(doc["file_id"]) if doc.get("file_id") else None,
+                file_name=str(doc.get("file_name") or "")[:200] or None,
+                file_mime=str(doc.get("mime_type") or "")[:100] or None,
+                file_size=int(doc["file_size"]) if isinstance(doc.get("file_size"), int) else None,
             )
         ]
 
@@ -110,6 +115,22 @@ class TelegramAdapter(MessagingAdapter):
                 raise TelegramError(f"{method}: HTTP {response.status_code} {description}".strip())
             return data.get("result")
         raise TelegramError(f"{method}: gagal setelah coba ulang")  # pragma: no cover
+
+    def download_file(self, file_id: str, max_bytes: int) -> bytes | None:
+        """getFile lalu unduh (Bot API: maks. 20 MB). URL unduhan memuat token: error tanpa URL."""
+        info = self.call("getFile", {"file_id": file_id}) or {}
+        path = info.get("file_path")
+        if not path:
+            raise TelegramError("getFile: tanpa file_path")
+        if isinstance(info.get("file_size"), int) and info["file_size"] > max_bytes:
+            return None
+        try:
+            response = self._client.get(f"{API_BASE}/file/bot{self._token}/{path}")
+        except httpx.HTTPError as exc:
+            raise TelegramError(f"download: {type(exc).__name__}") from None
+        if response.status_code != 200:
+            raise TelegramError(f"download: HTTP {response.status_code}")
+        return response.content if len(response.content) <= max_bytes else None
 
     def send_text(self, recipient_id: str, text: str) -> list[str]:
         sent: list[str] = []
