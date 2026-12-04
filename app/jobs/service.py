@@ -129,7 +129,7 @@ def build_digest(s: Session, now: datetime) -> str | None:
     more = len(_candidates(s, today, KEEP_MIN, SEND_MIN, 100))
     lines = [f"💼 Lowongan cocok buat kamu ({len(picks)})", ""]
     lines += [listing_block(j, str(j.digest_no)) + "\n" for j in picks]
-    lines.append('Balas "simpan 2", "lamar 1", atau "abaikan 3".')
+    lines.append('Balas "simpan 2", "lamar 1", atau "abaikan 3". Draf surat: "cover letter 1", saran CV: "saran cv 1".')
     if more:
         lines.append(f'Ada {more} lagi dengan skor 50-69: ketik "lowongan lain".')
     return "\n".join(lines)

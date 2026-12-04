@@ -142,6 +142,13 @@ def sanitize_cv(text: str) -> str:
     return out[:MAX_CV_CHARS]
 
 
+def strip_contacts(text: str) -> str:
+    """Email, nomor telepon, tautan, dan NIK dibuang (teks bebas yang akan dikirim ke LLM)."""
+    for pat in _CONTACT_PATTERNS:
+        text = pat.sub(" ", text)
+    return text
+
+
 def skills_in_text(text: str) -> list[str]:
     low = text.lower()
     return [name for name, pat in SKILL_PATTERNS.items() if re.search(pat, low)]

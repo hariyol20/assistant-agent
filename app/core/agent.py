@@ -85,7 +85,7 @@ HELP = (
     '• tagihan kos: "bayar kos 1.550.000" (otomatis lunas), "kos udah dibayar belum?"\n'
     '• lowongan: digest Senin-Sabtu 08.00; balas "simpan 2", "lamar 1", "abaikan 3", '
     '"simpan 2 tenggat 15 Des", "wawancara 1 Jumat jam 10"; "lowongan", '
-    '"lowongan lain", "lamaran", "cek lowongan"\n'
+    '"lowongan lain", "lamaran", "cek lowongan"; draf "cover letter 2", "saran cv 2" (cuma draf, nggak dikirim)\n'
     '• profil kerja: "profil kerja", kirim CV (PDF), "tambah skill Tableau", "gaji minimal 6jt", "hindari sales"'
 )
 NOTHING_PENDING = "Nggak ada yang lagi nunggu jawaban kok. Mau catat apa?"
@@ -102,7 +102,7 @@ SYSTEM_PROMPT = """Kamu asisten pribadi pengguna lewat Telegram. Bahasa Indonesi
 Zona waktu Asia/Jakarta. Mata uang Rupiah. Hari ini: {today}.
 Kamu menangani dua modul: (1) to-do & jadwal, (2) keuangan anak kos (catat pengeluaran/pemasukan,
 koreksi, undo, rekap, status anggaran/jatah harian, ubah anggaran). Lowongan kerja punya perintah
-sendiri: bila ditanya soal lowongan/CV, balas teks singkat: ketik "lowongan" atau "profil kerja".
+sendiri: bila ditanya soal lowongan/CV, balas teks singkat: ketik "lowongan", "profil kerja", atau "cover letter <nomor>".
 
 Aturan umum:
 - Semua baca/tulis data WAJIB lewat tool. Jangan pernah menyebut angka, total, sisa, tanggal,

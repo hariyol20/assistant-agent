@@ -411,7 +411,7 @@ Tes parsing wajib (fungsi kode): 25rb=25000; 20k=20000; 2,5jt=2500000; 1,8jt=180
   terakhir, angka <= 20; "#id" untuk lowongan mana pun; action_log `job_listing`, undo), "lowongan" (digest
   terakhir), "lowongan lain" (50-69, pakai #id), "lamaran" (tersimpan/dilamar/wawancara), "cek lowongan" (sumber
   aktif, jumlah 7 hari, antrean). Perintah daftar hanya untuk pesan <= 6 kata tanpa nominal (kalimat to-do berisi
-  "lamaran" tetap jadi tugas). J-09 (cover letter) BELUM.
+  "lamaran" tetap jadi tugas). J-09 (cover letter + saran CV): lihat di bawah.
 - J-10 (dikerjakan 4 Des, setelah deploy Sprint 5): perintah status boleh diakhiri ungkapan waktu, mis.
   "simpan 2 tenggat 15 Des", "lamar 1, 3 deadline Jumat", "wawancara 1 Jumat jam 10". Tanggal/jam diparse
   KODE (app/when.py, arah depan; "1 Des" yang sudah lewat = tahun depan). Ekor hanya boleh berisi ungkapan
@@ -420,6 +420,25 @@ Tes parsing wajib (fungsi kode): 25rb=25000; 20k=20000; 2,5jt=2500000; 1,8jt=180
   catatan = tautan lowongan; berjam -> pengingat T-05 ikut jalan; tanpa jam -> muncul di ringkasan pagi.
   Tanggal lewat -> status tetap diubah, to-do tidak dibuat. abaikan/ditolak + tanggal -> tanggal diabaikan.
   Status + to-do satu grup undo. Tanpa migrasi.
+- J-09 (dikerjakan 4 Des, `app/jobs/letter.py`; keputusan pengguna: dua perintah terpisah, bahasa ikut lowongan,
+  kirim sebagai pesan saja tanpa migrasi, deskripsi tempelan opsional): "cover letter 2" / "surat lamaran #12" dan
+  "saran cv 2" / "tips cv #12" (nomor digest terakhir <= 20 atau #id), opsional "inggris"/"indonesia" dan
+  ": <tempel deskripsi>" (kontak dibuang, maks 3.000 karakter; tanpa itu dipakai potongan ~600 karakter). HANYA
+  draf di chat: tidak disimpan, tidak mengubah data (tanpa action_log), tidak pernah dikirim ke mana pun. Satu
+  panggilan LLM per perintah (force tool `report_cover_letter` / `report_cv_tips`, hanya melaporkan teks), isi =
+  profil (posisi/skill/level/ringkasan/tahun pengalaman CV; tanpa nama, kontak, portofolio) + judul/perusahaan/
+  lokasi/deskripsi. Perkiraan <= ~3 rb token. KODE menulis salam ("Dear Hiring Team at X," / "Yth. Tim Rekrutmen
+  X,"), penutup "[Nama]", dan baris portofolio; LLM hanya paragraf isi. Validasi KODE per kalimat: dibuang bila
+  memuat tautan/email/HP, skill/tools yang tidak ada di skill/ringkasan profil (katalog SKILL_PATTERNS +
+  TECH_TERMS; judul/perusahaan lowongan tidak dihitung), "N tahun pengalaman" > `cv_experience_years` (kosong = 0),
+  atau pujian perusahaan ("dikenal sebagai", "known for", "terkemuka", ...) yang tidak tertulis di lowongan.
+  Sisa < 2 paragraf / < 250 karakter = "nggak lolos pengecekan". Saran CV: skill yang cocok dan "diminta tapi
+  belum ada di profilmu" dihitung KODE; tips (selalu Bahasa Indonesia) + kalimat ringkasan CV (bahasa lowongan)
+  dari LLM, divalidasi sama. Bahasa: hitungan kata umum Inggris vs Indonesia di judul+deskripsi (seri = Indonesia).
+  Tanpa LLM: saran CV = pencocokan skill saja; cover letter tidak bisa. LLM error -> error_log `llm:letter`,
+  429 -> "kuota lagi penuh". Batasan: CV tidak disimpan, jadi draf hanya berbasis profil (ringkasan <= 400
+  karakter); LLM masih bisa sedikit melebih-lebihkan pengalaman yang tidak memuat nama skill (tidak bisa dicek
+  kode) -> pengguna wajib membaca ulang. Tes: `tests/test_j09.py`; LLM sungguhan: `scripts/jobs_smoke.py --letter`.
 - Provider LLM: `complete(..., max_tokens, force_tool)`; Groq `tool_choice="required"`, Gemini mode ANY.
 - Kuota (perkiraan): ekstraksi ~3-4 rb token/email, skor ~2 rb token/batch; maks. 2 panggilan LLM per tick.
   Bila 429 sering bertabrakan dengan chat, kurangi BATCH atau lewati skor saat ada ekstraksi.

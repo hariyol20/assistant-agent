@@ -8,6 +8,8 @@
 - profil (J-01/J-02): "profil kerja", "tambah skill X", "hapus skill X", "tambah posisi X", "hapus posisi X",
   "tambah lokasi X", "hapus lokasi X", "gaji minimal 6jt", "hindari sales", "hapus hindari sales",
   "portofolio https://...", "ringkasan profil: ...", "cv: <teks CV>"; CV PDF lewat dokumen Telegram.
+- J-09: "cover letter 2" / "saran cv #12" (+ "inggris"/"indonesia", + ": <tempel deskripsi>") -> draf di chat
+  saja (app/jobs/letter.py), tidak disimpan dan tidak pernah dikirim.
 Semua perubahan dicatat di action_log (bisa "undo").
 """
 
@@ -65,6 +67,14 @@ _SALARY_RE = re.compile(r"^gaji\s+(?:minimal|minimum|min\.?)\s+(?P<val>.+)$", re
 _PORTFOLIO_RE = re.compile(r"^(?:portofolio|portfolio)\s*:?\s*(?P<val>\S+)\s*$", re.I)
 _SUMMARY_RE = re.compile(r"^ringkasan\s+profil\s*:\s*(?P<val>.+)$", re.I | re.S)
 _CV_RE = re.compile(r"^cv\s*:\s*(?P<val>.+)$", re.I | re.S)
+# J-09: "cover letter 2", "saran cv #12", "cover letter 2 inggris", "cover letter 2: <tempel deskripsi>"
+_LETTER_RE = re.compile(
+    r"^(?P<kind>cover\s*letter|surat\s+lamaran|saran\s+cv|tips\s+cv|sesuaikan\s+cv)\s+"
+    r"(?:(?:untuk\s+)?(?:lowongan|loker|no\.?|nomor)\s*)?(?P<ref>#?\d{1,5})"
+    r"(?:\s+(?:(?:pakai|dalam|in)\s+)?(?:bahasa\s+)?(?P<lang>inggris|english|indonesia|indo))?\s*[.!]?"
+    r"(?:\s*:\s*(?P<desc>.+))?$",
+    re.I | re.S,
+)
 _LIST_KEYS = {"skill": "skills", "keahlian": "skills", "posisi": "target_roles", "peran": "target_roles",
               "role": "target_roles", "lokasi": "locations"}
 
@@ -213,6 +223,82 @@ def deadline_when(rest: str, today: Any) -> When | None:
     return w if all(x in _DEADLINE_FILLER for x in words) else None
 
 
+def _llm_fail_text(exc: Exception) -> str:
+    if "429" in str(exc):
+        return "Kuota AI-nya lagi penuh (batas per menit). Coba lagi semenit lagi ya."
+    return "AI-nya lagi error. Coba lagi sebentar lagi ya."
+
+
+def letter_command(ctx: Ctx, kind: str, ref: str, lang: str | None, desc: str | None,
+                   llm: LLMProvider | None, on_llm_error: Any = None) -> str:
+    """J-09: draf cover letter / saran CV untuk satu lowongan. Hanya balasan chat: tidak disimpan,
+    tidak pernah dikirim ke mana pun."""
+    from app.jobs import letter as L
+    from app.jobs.service import latest_digest_date, resolve_refs
+
+    s = ctx.session
+    jobs, _ = resolve_refs(s, [ref])
+    if not jobs:
+        hint = "Nomor itu nggak ada di digest terakhir." if latest_digest_date(s) else "Belum ada digest lowongan."
+        return f'{hint} Untuk lowongan lain pakai #id, mis. "cover letter #12" (lihat "lowongan lain" / "lamaran").'
+    j = jobs[0]
+    pasted = L.clean_desc(desc or "")
+    job = L.JobInfo(j.title, j.company, j.location, j.work_mode, j.job_type,
+                    pasted or " ".join((j.snippet or "").split()), bool(pasted))
+    if lang:
+        code = "en" if lang.lower() in ("inggris", "english") else "id"
+    else:
+        code = L.detect_lang(f"{job.title} {job.text}")
+    profile = get_profile(s)
+    is_letter = kind.lower().startswith(("cover", "surat"))
+    head = f"{j.title} — {j.company or 'perusahaan ?'}"
+    more = "" if job.pasted else (f'\nBiar lebih pas, tempel deskripsi lengkapnya: '
+                                  f'"{"cover letter" if is_letter else "saran cv"} {ref}: <deskripsi>".')
+    job_blob = f"{job.title} {job.text}"
+    matched = L.owned_terms(job_blob, profile)
+    gaps = L.unowned_terms(job_blob, profile)
+    code_part = []
+    if matched:
+        code_part.append(f"✅ Skill kamu yang dicari: {', '.join(matched)}")
+    if gaps:
+        code_part.append(f"⚠️ Diminta tapi belum ada di profilmu: {', '.join(gaps)}. Jangan ditulis di CV/surat "
+                         f'kalau belum pernah pakai (kalau pernah: "tambah skill {gaps[0]}").')
+
+    if llm is None:
+        if is_letter:
+            return "Draf cover letter butuh AI, dan AI-nya lagi nonaktif."
+        return "\n".join([f"📝 Saran CV: {head}", *code_part, "(AI lagi nonaktif, jadi cuma pencocokan skill.)"])
+    try:
+        result = (L.draft_letter if is_letter else L.draft_tips)(llm, profile, job, code)
+    except LLMError as exc:
+        if on_llm_error:
+            on_llm_error(exc, "llm:letter")
+        return _llm_fail_text(exc)
+    note_drop = ""
+    if result is not None and result.dropped:
+        note_drop = (f"\n({result.dropped} kalimat kubuang: memuat tautan/kontak, skill/pengalaman di luar "
+                     "profilmu, atau klaim soal perusahaan yang nggak ada di lowongan.)")
+    if is_letter:
+        if result is None:
+            return ("Drafnya nggak lolos pengecekan (kependekan atau banyak klaim yang nggak ada di profilmu). "
+                    "Coba lagi ya.")
+        body = L.compose_letter(result, job, code, profile.preferences.get("portfolio_url"))
+        return (f"✉️ Draf cover letter ({L.LANG_NAME[code]})\nLowongan: {head}\n"
+                f"Cek & edit dulu, ganti [Nama]. Draf ini nggak kukirim ke mana pun.{note_drop}\n\n"
+                f"{body}\n\n—{more}\nSaran CV untuk lowongan ini: \"saran cv {ref}\".")
+    lines = [f"📝 Saran CV: {head}", *code_part]
+    if result is not None and result.tips:
+        lines += ["", "Saran:", *[f"• {t}" for t in result.tips]]
+    if result is not None and result.headline:
+        lines += ["", f"Kalimat ringkasan di atas CV ({L.LANG_NAME[code]}):", f"\"{result.headline}\""]
+    if result is None or (not result.tips and not result.headline):
+        lines += ["", "(Saran dari AI nggak lolos pengecekan, coba lagi ya.)"]
+    if note_drop:
+        lines.append(note_drop.strip())
+    lines += ["", f'Draf cover letter: "cover letter {ref}".{more}']
+    return "\n".join(lines)
+
+
 def route(ctx: Ctx, text: str, llm: LLMProvider | None, sources: dict[str, bool],
           on_llm_error: Any = None) -> tuple[str, str] | None:
     """(intent, balasan) bila pesan adalah perintah lowongan/profil; None = bukan."""
@@ -220,6 +306,11 @@ def route(ctx: Ctx, text: str, llm: LLMProvider | None, sources: dict[str, bool]
     m = _CV_RE.match(text.strip())
     if m and len(m.group("val")) >= 80:
         return "job_cv", update_from_cv(ctx, m.group("val"), llm, on_llm_error)
+    m = _LETTER_RE.match(text.strip())
+    if m and (m.group("ref").startswith("#") or int(m.group("ref")) <= 20):
+        intent = "job_letter" if m.group("kind").lower().startswith(("cover", "surat")) else "job_cv_tips"
+        return intent, letter_command(ctx, m.group("kind"), m.group("ref"), m.group("lang"), m.group("desc"),
+                                      llm, on_llm_error)
     m = STATUS_RE.match(t)
     if m:
         refs = re.findall(_REF, m.group("refs"))
@@ -290,8 +381,8 @@ def respond_document(ctx: Ctx, file_name: str, mime: str, data: bytes | None, ll
 
 
 def llm_error_logger(session_factory: Any, settings: Any) -> Any:
-    def _log(exc: Exception) -> None:
-        log_error(session_factory, settings, "llm:cv", exc)
+    def _log(exc: Exception, source: str = "llm:cv") -> None:
+        log_error(session_factory, settings, source, exc)
 
     return _log
 
