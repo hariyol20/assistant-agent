@@ -415,7 +415,15 @@ Tes parsing wajib (fungsi kode): 25rb=25000; 20k=20000; 2,5jt=2500000; 1,8jt=180
   Bila 429 sering bertabrakan dengan chat, kurangi BATCH atau lewati skor saat ada ekstraksi.
 - Tes: `tests/test_jobs_units.py` (fungsi murni, IMAP/API tiruan) + `tests/test_sprint5.py` (DB dev). Uji LLM
   sungguhan (contoh sintetis, termasuk injeksi di email): `scripts/jobs_smoke.py`. `scripts/prod_status.py` kini
-  menampilkan ringkasan lowongan, job_emails, job_runs.
+  menampilkan ringkasan lowongan, job_emails, job_runs; `scripts/gmail_check.py` cek login/label dari laptop.
+- Status 4 Des 2026: commit `e9dd28c` di main, dev + produksi di `0006_sprint5`. pytest penuh 369 lulus (sebelum
+  perbaikan tautan LinkedIn; sesudahnya tes lowongan/webhook/tick 68 lulus), llm_smoke 20/20, jobs_smoke OK.
+  Gmail (App Password, label Lowongan) tersambung; env Vercel diisi pengguna. prod_status 12.43 WIB: error_log
+  kosong, tick 62/24 jam, Gmail 2 email (alert LinkedIn pengguna masih untuk "Co-Founder" -> lowongan senior,
+  ditolak), Remotive 15 (semua ditolak). Digest pertama paling cepat Senin 7 Des 08.00 (perlu alert data analyst).
+- TEMUAN Remotive (4 Des): API publik MENGABAIKAN category/search/limit dan selalu mengembalikan 15 lowongan
+  acak yang sama (kebanyakan non-data, AS/Eropa). Dibiarkan aktif (1 request/hari, filter menolak semua);
+  matikan dengan REMOTIVE_ENABLED=false bila mengganggu. Sumber nyata = email alert (+ Jooble bila ada key).
 
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
