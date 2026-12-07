@@ -274,6 +274,12 @@ Pakai: ketik `dashboard` di bot, buka tautannya, tekan "Buka dashboard". Setelah
 `https://assistant-agent-ftzi.vercel.app/dashboard` (perangkat diingat 30 hari). Cabut semua akses:
 `keluar semua dashboard`. Matikan total: `DASHBOARD_ENABLED=false` lalu Redeploy.
 
+## K-09 fase B2: halaman To-Do
+
+Tanpa migrasi dan tanpa env baru: cukup push. Buka `/dashboard/tugas` (tab "To-Do"). Cek: agenda hari ini sama
+dengan jawaban bot "hari ini ngapain aja?"; selesaikan satu tugas lewat bot, muat ulang, tugasnya hilang dari agenda.
+Detail: docs/HANDOFF.md bagian 11h.
+
 ## Cek Definition of Done Sprint 0
 
 Jalankan di SQL Editor Neon (branch production):

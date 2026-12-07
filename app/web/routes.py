@@ -19,7 +19,7 @@ from app.db import SessionFactory, get_session_factory
 from app.errors import log_error, resolve_factory
 from app.finance.export import ExportRequest, build_export
 from app.web import auth, layout
-from app.web.modules import account, finance, home
+from app.web.modules import account, finance, home, tasks
 
 COOKIE = "dash_sid"
 FAIL_DELAY_SECONDS = 1.0
@@ -148,6 +148,15 @@ def finance_page(request: Request, c: str | None = None, settings: Settings = De
         return _html(layout.page("Keuangan", "finance", finance.render(finance.load(s, now, cycle_id)), now))
 
     return authed(request, settings, provider, "finance", handle)
+
+
+@router.get("/tugas")
+def tasks_page(request: Request, settings: Settings = Depends(get_settings),
+               provider: FactoryProvider = Depends(get_session_factory)) -> Response:
+    def handle(s: Session, now: datetime, _: str) -> Response:
+        return _html(layout.page("To-Do", "tasks", tasks.render(tasks.load(s, now)), now))
+
+    return authed(request, settings, provider, "tasks", handle)
 
 
 @router.get("/akun")

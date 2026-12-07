@@ -93,7 +93,7 @@ def render(v: View) -> str:
         todo = '<p class="muted">Tidak ada tugas terbuka hari ini.</p>'
     if v.overdue:
         todo += f"<p>⚠️ {v.overdue} tugas lewat jadwal (7 hari terakhir).</p>"
-    html += card("To-Do", todo)
+    html += card("To-Do", todo + '<a href="/dashboard/tugas">Lihat detail to-do</a>')
 
     jobs = ('<div class="tiles">' + tile("Baru, skor 70+", str(v.jobs_new), "7 hari terakhir")
             + tile("Disimpan", str(v.jobs_saved)) + tile("Dilamar", str(v.jobs_applied))

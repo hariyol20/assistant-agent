@@ -48,6 +48,14 @@ svg{width:100%;height:auto;display:block}
 .tick{fill:var(--ink2);font-size:11px;font-variant-numeric:tabular-nums}
 .value{fill:var(--ink);font-size:10px}
 path.s1{fill:var(--s1)}
+.st-good{fill:#0aac23;background:#0aac23}
+.st-late{fill:var(--warn);background:var(--warn)}
+.st-missed{fill:var(--crit);background:var(--crit)}
+.st-next{fill:var(--rest);background:var(--rest)}
+h3{font-size:13px;margin:10px 0 2px;color:var(--ink2)}
+ul.tasks{list-style:none;padding:0;margin:0}
+ul.tasks li{padding:6px 0;border-bottom:1px solid var(--grid);display:flex;gap:10px}
+ul.tasks .clock{min-width:44px;color:var(--ink2);font-variant-numeric:tabular-nums}
 .mark{stroke:var(--ink);stroke-width:2}
 .line-s1{fill:none;stroke:var(--s1);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
 .line-ref{fill:none;stroke:var(--axis);stroke-width:2}
@@ -82,7 +90,7 @@ footer{max-width:720px;margin:0 auto;padding:4px 12px 28px}
 NAV: list[tuple[str, str, str | None]] = [
     ("home", "Beranda", "/dashboard"),
     ("finance", "Keuangan", "/dashboard/keuangan"),
-    ("tasks", "To-Do", None),
+    ("tasks", "To-Do", "/dashboard/tugas"),
     ("jobs", "Lowongan", None),
     ("account", "Akun", "/dashboard/akun"),
 ]

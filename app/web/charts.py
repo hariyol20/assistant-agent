@@ -141,6 +141,58 @@ def cumulative_lines(days: list[str], actual: list[int | None], pace: list[float
     return legend + "".join(out)
 
 
+def _count_max(value: int) -> int:
+    """Batas sumbu untuk jumlah (bilangan bulat): genap, supaya garis tengah juga bulat."""
+    top = nice_max(value) if value > 0 else 2
+    return top + top % 2
+
+
+def count_columns(points: list[tuple[str, int, str]], label: str = "Jumlah per hari") -> str:
+    """points: (label sumbu, jumlah, keterangan tooltip)."""
+    if not points:
+        return ""
+    top = _count_max(max(v for _, v, _ in points))
+    out, base, plot = _frame(150, top, label)
+    slot = (WIDTH - _LEFT - _RIGHT) / len(points)
+    width = max(1.0, min(24.0, slot - 4))
+    for i, (tick, value, title) in enumerate(points):
+        x = _LEFT + slot * i + (slot - width) / 2
+        out.append(_column(x, width, base, plot * value / top, "s1", f"{title}: {value} tugas"))
+        out.append(f'<text class="tick" x="{x + width / 2:.1f}" y="{base + 13:.1f}" text-anchor="middle">'
+                   f"{escape(tick)}</text>")
+    out.append("</svg>")
+    return "".join(out)
+
+
+def stacked_columns(columns: list[tuple[str, list[int]]], series: list[tuple[str, str]],
+                    label: str = "Per minggu") -> str:
+    """columns: (label, nilai per seri); series: (nama, kelas warna) urut dari bawah. Legenda selalu ada."""
+    if not columns:
+        return ""
+    top = _count_max(max(sum(values) for _, values in columns))
+    out, base, plot = _frame(180, top, label)
+    slot = (WIDTH - _LEFT - _RIGHT) / len(columns)
+    width = min(24.0, slot * 0.6)
+    for i, (tick, values) in enumerate(columns):
+        x = _LEFT + slot * i + (slot - width) / 2
+        y = base
+        present = [(v, name, cls) for v, (name, cls) in zip(values, series, strict=True) if v > 0]
+        for n, (value, name, cls) in enumerate(present):
+            height = plot * value / top
+            title = f"{tick}, {name}: {value} tugas"
+            if n == len(present) - 1:
+                out.append(_column(x, width, y, height, cls, title))
+            else:  # celah 2px antar potongan
+                out.append(f'<rect class="{cls}" x="{x:.1f}" y="{y - height + 2:.1f}" width="{width:.1f}" '
+                           f'height="{max(height - 2, 1):.1f}"><title>{escape(title)}</title></rect>')
+            y -= height
+        out.append(f'<text class="tick" x="{x + width / 2:.1f}" y="{base + 13:.1f}" text-anchor="middle">'
+                   f"{escape(tick)}</text>")
+    out.append("</svg>")
+    legend = "".join(f'<span><i class="key {cls}"></i>{escape(name)}</span>' for name, cls in series)
+    return f'<div class="legend wrap">{legend}</div>' + "".join(out)
+
+
 @dataclass
 class CycleBar:
     label: str

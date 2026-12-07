@@ -515,6 +515,16 @@ Tes parsing wajib (fungsi kode): 25rb=25000; 20k=20000; 2,5jt=2500000; 1,8jt=180
   peramban dalam Telegram (cookie dan unduhan CSV di sana belum diverifikasi).
 - Tes: `tests/test_web_auth.py`, `tests/test_web.py`, `tests/test_charts.py`, `tests/test_report_data.py`.
 
+## 11h. K-09 fase B2: halaman To-Do di dashboard (dikerjakan 7 Des 2026; tanpa migrasi)
+- Rute `/dashboard/tugas` (`app/web/modules/tasks.py`, data `app/tasks/report_data.py`); hanya baca. Beranda menautkannya.
+- Isi: kartu ringkas (hari ini, 7 hari ke depan, terlewat, % tepat waktu), daftar terlewat <= 7 hari (+ jumlah yang lebih lama,
+  sesuai T-07), agenda hari ini + 7 hari, tanpa tanggal (maks. 20), beban per hari (Senin pekan ini s.d. Minggu depan), per minggu
+  (maks. 8): tepat waktu / telat / lewat belum selesai / belum jatuh tempo, tugas berulang, komposisi prioritas, unduh CSV tugas.
+- Beda dari rencana: grafik "selesai vs dibuat" diganti hitungan per TANGGAL JATUH TEMPO, karena tugas berulang dibuat di muka
+  (14/8/6 kejadian) sehingga "dibuat per minggu" menyesatkan. Tepat waktu = tanggal selesai (WIB) <= tanggal jatuh tempo; ini
+  dasar baseline metrik PRD "tugas terlewat turun 50%". Tugas 'cancelled' tidak dihitung.
+- Tes: `tests/test_web_tasks.py`. Tampilan dicek dengan data contoh (lebar 390 px); belum di HP.
+
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
 - Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python
