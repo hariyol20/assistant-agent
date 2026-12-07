@@ -147,7 +147,19 @@ def _count_max(value: int) -> int:
     return top + top % 2
 
 
-def count_columns(points: list[tuple[str, int, str]], label: str = "Jumlah per hari") -> str:
+def hbar(label: str, value: int, top: int, note: str = "") -> str:
+    """Satu batang horizontal (corong, peringkat): panjang relatif terhadap `top`."""
+    share = min(100.0, 100 * value / top) if top > 0 else 0
+    tail = f" · {note}" if note else ""
+    return (
+        f'<div class="meter" title="{escape(label)}: {value}{escape(tail)}">'
+        f'<div class="meter-head"><span>{escape(label)}</span> <b>{value}</b>'
+        f'<span class="muted small">{escape(tail)}</span></div>'
+        f'<div class="track"><div class="fill ok" style="width:{share:.1f}%"></div></div></div>'
+    )
+
+
+def count_columns(points: list[tuple[str, int, str]], label: str = "Jumlah per hari", unit: str = "tugas") -> str:
     """points: (label sumbu, jumlah, keterangan tooltip)."""
     if not points:
         return ""
@@ -157,7 +169,7 @@ def count_columns(points: list[tuple[str, int, str]], label: str = "Jumlah per h
     width = max(1.0, min(24.0, slot - 4))
     for i, (tick, value, title) in enumerate(points):
         x = _LEFT + slot * i + (slot - width) / 2
-        out.append(_column(x, width, base, plot * value / top, "s1", f"{title}: {value} tugas"))
+        out.append(_column(x, width, base, plot * value / top, "s1", f"{title}: {value} {unit}"))
         out.append(f'<text class="tick" x="{x + width / 2:.1f}" y="{base + 13:.1f}" text-anchor="middle">'
                    f"{escape(tick)}</text>")
     out.append("</svg>")
@@ -165,7 +177,7 @@ def count_columns(points: list[tuple[str, int, str]], label: str = "Jumlah per h
 
 
 def stacked_columns(columns: list[tuple[str, list[int]]], series: list[tuple[str, str]],
-                    label: str = "Per minggu") -> str:
+                    label: str = "Per minggu", unit: str = "tugas") -> str:
     """columns: (label, nilai per seri); series: (nama, kelas warna) urut dari bawah. Legenda selalu ada."""
     if not columns:
         return ""
@@ -179,7 +191,7 @@ def stacked_columns(columns: list[tuple[str, list[int]]], series: list[tuple[str
         present = [(v, name, cls) for v, (name, cls) in zip(values, series, strict=True) if v > 0]
         for n, (value, name, cls) in enumerate(present):
             height = plot * value / top
-            title = f"{tick}, {name}: {value} tugas"
+            title = f"{tick}, {name}: {value} {unit}"
             if n == len(present) - 1:
                 out.append(_column(x, width, y, height, cls, title))
             else:  # celah 2px antar potongan

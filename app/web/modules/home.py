@@ -98,4 +98,4 @@ def render(v: View) -> str:
     jobs = ('<div class="tiles">' + tile("Baru, skor 70+", str(v.jobs_new), "7 hari terakhir")
             + tile("Disimpan", str(v.jobs_saved)) + tile("Dilamar", str(v.jobs_applied))
             + tile("Wawancara", str(v.jobs_interview)) + "</div>")
-    return html + card("Lowongan", jobs)
+    return html + card("Lowongan", jobs + '<a href="/dashboard/lowongan">Lihat detail lowongan</a>')

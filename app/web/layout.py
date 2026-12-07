@@ -69,7 +69,9 @@ ul.tasks .clock{min-width:44px;color:var(--ink2);font-variant-numeric:tabular-nu
 .key-mark{height:2px;vertical-align:middle;background:var(--ink)}
 .stack{display:flex;gap:2px;height:28px}
 .seg{border-radius:4px;min-width:3px}
-.c1{background:var(--s1)}.c2{background:var(--s2)}.c3{background:var(--s3)}.c0{background:var(--rest)}
+.c1{background:var(--s1);fill:var(--s1)}.c2{background:var(--s2);fill:var(--s2)}
+.c3{background:var(--s3);fill:var(--s3)}.c0{background:var(--rest);fill:var(--rest)}
+.job{padding:8px 0;border-bottom:1px solid var(--grid)}
 .scroll{overflow-x:auto}
 table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
 th,td{padding:6px 8px 6px 0;border-bottom:1px solid var(--grid);text-align:left;vertical-align:top}
@@ -91,7 +93,7 @@ NAV: list[tuple[str, str, str | None]] = [
     ("home", "Beranda", "/dashboard"),
     ("finance", "Keuangan", "/dashboard/keuangan"),
     ("tasks", "To-Do", "/dashboard/tugas"),
-    ("jobs", "Lowongan", None),
+    ("jobs", "Lowongan", "/dashboard/lowongan"),
     ("account", "Akun", "/dashboard/akun"),
 ]
 

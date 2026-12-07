@@ -280,6 +280,12 @@ Tanpa migrasi dan tanpa env baru: cukup push. Buka `/dashboard/tugas` (tab "To-D
 dengan jawaban bot "hari ini ngapain aja?"; selesaikan satu tugas lewat bot, muat ulang, tugasnya hilang dari agenda.
 Detail: docs/HANDOFF.md bagian 11h.
 
+## K-09 fase B3: halaman Lowongan
+
+Tanpa migrasi dan tanpa env baru: cukup push. Buka tab "Lowongan" (`/dashboard/lowongan`). Cek: papan lamaran
+sama dengan jawaban bot "lamaran"; balas `simpan #<nomor>` di bot, muat ulang, lowongan pindah ke "Disimpan".
+Detail: docs/HANDOFF.md bagian 11i.
+
 ## Cek Definition of Done Sprint 0
 
 Jalankan di SQL Editor Neon (branch production):

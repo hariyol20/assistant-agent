@@ -15,11 +15,12 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
+from app.core.agent import job_sources
 from app.db import SessionFactory, get_session_factory
 from app.errors import log_error, resolve_factory
 from app.finance.export import ExportRequest, build_export
 from app.web import auth, layout
-from app.web.modules import account, finance, home, tasks
+from app.web.modules import account, finance, home, jobs, tasks
 
 COOKIE = "dash_sid"
 FAIL_DELAY_SECONDS = 1.0
@@ -157,6 +158,17 @@ def tasks_page(request: Request, settings: Settings = Depends(get_settings),
         return _html(layout.page("To-Do", "tasks", tasks.render(tasks.load(s, now)), now))
 
     return authed(request, settings, provider, "tasks", handle)
+
+
+@router.get("/lowongan")
+def jobs_page(request: Request, hari: str = "30", settings: Settings = Depends(get_settings),
+              provider: FactoryProvider = Depends(get_session_factory)) -> Response:
+    def handle(s: Session, now: datetime, _: str) -> Response:
+        days = int(hari) if hari in ("0", "7", "30") else 30
+        view = jobs.load(s, now, days, job_sources(settings))
+        return _html(layout.page("Lowongan", "jobs", jobs.render(view), now))
+
+    return authed(request, settings, provider, "jobs", handle)
 
 
 @router.get("/akun")

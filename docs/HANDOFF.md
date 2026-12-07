@@ -525,6 +525,18 @@ Tes parsing wajib (fungsi kode): 25rb=25000; 20k=20000; 2,5jt=2500000; 1,8jt=180
   dasar baseline metrik PRD "tugas terlewat turun 50%". Tugas 'cancelled' tidak dihitung.
 - Tes: `tests/test_web_tasks.py`. Tampilan dicek dengan data contoh (lebar 390 px); belum di HP.
 
+## 11i. K-09 fase B3: halaman Lowongan di dashboard (dikerjakan 7 Des 2026; tanpa migrasi). K-09 selesai.
+- Rute `/dashboard/lowongan?hari=7|30|0` (`app/web/modules/jobs.py`, data `app/jobs/report_data.py`); hanya baca.
+- Isi: kartu ringkas, lowongan skor 70+ yang belum ditindaklanjuti (14 hari, maks. 10, dengan #id untuk dibalas di bot), papan
+  lamaran (wawancara/dilamar/disimpan/ditolak, maks. 50, dengan tenggat/jadwal dari to-do J-10 lewat `tasks.notes` = tautan
+  bersih), corong (periode dipilih), temuan 14 hari per sumber (3 terbanyak + lainnya), sebaran skor, alasan filter teratas,
+  kondisi sumber (`job_runs`, `job_emails`, antrean skor, error `tick:jobs*` 24 jam), unduh CSV.
+- Corong memakai status TERAKHIR (riwayat status tidak disimpan), jadi lamaran yang ditolak tetap dihitung "dilamar".
+- Keamanan: teks lowongan (berasal dari pihak ketiga) di-escape; tautan hanya http/https lewat `clean_url`,
+  `rel="noopener noreferrer"`; isi email dan CV tidak ditampilkan.
+- Tes: `tests/test_web_jobs.py`. Tampilan dicek dengan data contoh (lebar 390 px); belum di HP.
+- Sisa K-09 (opsional, belum diminta): aksi tulis dari web (lewat service + action_log + CSRF).
+
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
 - Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python
