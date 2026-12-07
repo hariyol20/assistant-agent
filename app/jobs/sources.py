@@ -18,8 +18,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from email import policy
-from email.utils import parsedate_to_datetime
+from email.utils import parseaddr, parsedate_to_datetime
 from typing import Any, Protocol
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -163,12 +164,35 @@ def _header_value(data: Any, name: bytes) -> str | None:
     return m.group(1).decode("utf-8", "replace").strip() if m else None
 
 
-def platform_of(sender: str) -> str:
-    s = sender.lower()
-    for name in ("linkedin", "jobstreet", "glints", "kalibrr", "indeed", "karir", "dealls", "kitalulus"):
-        if name in s:
+PLATFORMS = ("linkedin", "jobstreet", "glints", "kalibrr", "indeed", "karir", "dealls", "kitalulus")
+# Domain pengirim/tautan yang tidak memuat nama platform (JobStreet di Indonesia dijalankan oleh SEEK).
+_PLATFORM_ALIASES = {"seek.com": "jobstreet", "seek.com.au": "jobstreet", "seek.co.nz": "jobstreet"}
+
+
+def _domain_platform(host: str) -> str | None:
+    host = host.lower().strip(". ")
+    for dom, name in _PLATFORM_ALIASES.items():
+        if host == dom or host.endswith("." + dom):
             return name
-    return "lain"
+    for name in PLATFORMS:
+        if any(label.startswith(name) for label in host.split(".")[:-1]):
+            return name
+    return None
+
+
+def platform_of(sender: str, links: list[str] | None = None) -> str:
+    """Platform alert dari pengirim (domain dulu, lalu nama tampilan); bila tidak dikenal, dari tautan email."""
+    _, addr = parseaddr(sender)
+    found = _domain_platform(addr.rpartition("@")[2]) if "@" in addr else None
+    if found is None:
+        s = sender.lower()
+        found = next((name for name in PLATFORMS if name in s), None)
+    if found is None and links:
+        hosts = [(urlsplit(u).hostname or "") for u in links]
+        counts = {n: sum(1 for h in hosts if _domain_platform(h) == n) for n in PLATFORMS}
+        best = max(counts, key=lambda n: counts[n])
+        found = best if counts[best] else None
+    return found or "lain"
 
 
 # --- API ----------------------------------------------------------------------------

@@ -25,7 +25,14 @@ Panggil report_jobs SEKALI berisi semua lowongan di email. Untuk tiap lowongan:
 title (judul persis), company, location, work_mode (onsite/hybrid/remote bila disebut),
 salary (persis bila ada), posted_text (mis. "2 hari lalu", "3 days ago" bila ada),
 link (penanda tautan lowongan itu, mis. "L3").
-Jangan mengarang. Bukan email lowongan: items kosong."""
+Tiap platform menata lowongan berbeda: judul, perusahaan, lokasi, gaji bisa di baris terpisah atau dipisah
+"·" / "-". Lowongan "serupa/rekomendasi" ikut dilaporkan. Kata "Disponsori/Sponsored/Baru/New/Easily apply"
+bukan bagian judul. Jangan mengarang. Bukan email lowongan: items kosong."""
+
+PLATFORM_NAMES = {"linkedin": "LinkedIn", "jobstreet": "JobStreet", "glints": "Glints", "kalibrr": "Kalibrr",
+                  "indeed": "Indeed"}
+VALIDATE_CHARS = 30000  # judul/perusahaan divalidasi terhadap seluruh email, bukan hanya yang dilihat LLM
+LINE_MAX = 200  # baris lebih panjang (cuplikan deskripsi) dipotong agar lebih banyak lowongan muat di 7.000 karakter
 
 REPORT_TOOL = ToolSpec(
     "report_jobs",
@@ -46,7 +53,7 @@ REPORT_TOOL = ToolSpec(
 )
 
 _REL_RE = re.compile(
-    r"(\d{1,2})\s*\+?\s*(hari|days?|d\b|minggu|weeks?|w\b|jam|hours?|h\b|bulan|months?)", re.I
+    r"(\d{1,2})\s*\+?\s*(hari|days?|d\b|minggu|mgg\b|weeks?|w\b|jam|j\b|hours?|h\b|bulan|months?)", re.I
 )
 _WORK_MODES = {"onsite": "onsite", "on-site": "onsite", "on site": "onsite", "kantor": "onsite",
                "hybrid": "hybrid", "remote": "remote", "wfh": "remote", "work from home": "remote"}
@@ -60,17 +67,20 @@ def posted_from_text(text: str | None, base: date) -> date | None:
     if not text:
         return None
     t = text.lower()
-    if re.search(r"hari ini|today|just now|baru saja|jam lalu|hours? ago", t) and not re.search(r"\d+\s*(?:hari|days?)", t):
+    if re.search(r"hari ini|today|just (?:now|posted)|baru (?:saja|diposting|dipasang)|jam lalu|hours? ago", t) \
+            and not re.search(r"\d+\s*(?:hari|days?)", t):
         return base
     if re.search(r"kemarin|yesterday", t):
         return base - timedelta(days=1)
     m = _REL_RE.search(t)
     if not m:
         return None
-    n, unit = int(m.group(1)), m.group(2)
-    if unit in ("jam", "h") or unit.startswith("hour"):
+    n, unit = int(m.group(1)), m.group(2).lower()
+    if unit == "h" and re.search(r"\blalu\b", t):
+        unit = "hari"  # "3h lalu" (Indonesia): h = hari; "3h ago" (Inggris): h = hour
+    if unit in ("jam", "j", "h") or unit.startswith("hour"):
         return base
-    if unit in ("minggu", "w") or unit.startswith("week"):
+    if unit in ("minggu", "mgg", "w") or unit.startswith("week"):
         return base - timedelta(days=7 * n)
     if unit == "bulan" or unit.startswith("month"):
         return base - timedelta(days=30 * n)
@@ -149,12 +159,26 @@ def validate_items(items: Any, body: str, links: list[str], source: str, email_d
 def extract_with_llm(llm: LLMProvider, subject: str, body: str, links: list[str], source: str,
                      email_day: date) -> list[NewListing]:
     """LLMError diteruskan ke pemanggil (email dicoba lagi tick berikutnya)."""
-    text = f"Subjek: {subject}\n\n{body[:MAX_EMAIL_CHARS]}"
+    platform = PLATFORM_NAMES.get(source.split(":")[-1])
+    head = f"Platform: {platform}\n" if platform else ""
+    text = f"{head}Subjek: {subject}\n\n{compact_lines(body)[:MAX_EMAIL_CHARS]}"
     result = llm.complete(EXTRACT_SYSTEM, text, [REPORT_TOOL], max_tokens=2048, force_tool=True)
     for call in result.tool_calls:
         if call.name == "report_jobs":
-            return validate_items(call.args.get("items"), body[:MAX_EMAIL_CHARS], links, source, email_day)
+            return validate_items(call.args.get("items"), body[:VALIDATE_CHARS], links, source, email_day)
     return []
+
+
+def compact_lines(body: str, line_max: int = LINE_MAX) -> str:
+    """Potong baris yang sangat panjang di batas kata; penanda [Ln] di bagian yang terpotong tetap ikut."""
+    out = []
+    for line in body.splitlines():
+        if len(line) > line_max:
+            cut = line[:line_max].rsplit(" ", 1)[0].rstrip()
+            marks = _MARK_RE.findall(line[len(cut):])
+            line = f"{cut} …" + (" " + " ".join(m.replace(" ", "") for m in marks) if marks else "")
+        out.append(line)
+    return "\n".join(out)
 
 
 _REF_RE = re.compile(r"\[L(\d{1,3})\]")

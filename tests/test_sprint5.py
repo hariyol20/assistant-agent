@@ -169,6 +169,61 @@ def test_extract_llm_failure_retries_then_heuristic(session_factory, fake_llm):
     assert titles == ["Data Analyst", "Senior Data Scientist", "Business Intelligence Analyst"]
 
 
+def site_email(mid, sender, html, hh):
+    body, links = html_to_text(html)
+    return RawEmail(mid, sender, "Lowongan baru", w(7, hh), body, links)
+
+
+def test_collect_other_job_sites_source_url_and_dedup(session_factory, fake_llm):
+    """Email JobStreet/Glints/Kalibrr/Indeed: source dari pengirim, URL bersih, dobel lintas email lolos dedup."""
+    from tests.test_jobs_sites import GLINTS, INDEED, JOBSTREET, KALIBRR
+
+    glints_again = GLINTS.replace(
+        "https://glints.com/id/opportunities/jobs/2f8d3c7a-1b2c-4d5e-8f90-123456789abc?utm_referrer=email&traceInfo=abc",
+        "https://glints.com/en/opportunities/jobs/data-analyst/2F8D3C7A-1B2C-4D5E-8F90-123456789ABC?utm_source=x")
+    mail = FakeMail([
+        site_email("<js@x>", "JobStreet <noreply@mail.jobstreet.com>", JOBSTREET, 1),
+        site_email("<gl@x>", "Glints <no-reply@glints.com>", GLINTS, 2),
+        site_email("<gl2@x>", "Glints <no-reply@glints.com>", glints_again, 3),
+        site_email("<kb@x>", "Kalibrr <hello@kalibrr.com>", KALIBRR, 4),
+        site_email("<in@x>", "Indeed <alert@indeed.com>", INDEED, 5),
+    ])
+    js = JobSearch(llm=fake_llm, mail=mail, http=None)
+    reports = [
+        [("Data Analyst", "PT Maju Jaya", "Jakarta Selatan, Jakarta Raya", "L1"),
+         ("Junior Business Intelligence Analyst", "Startup Kita", "Bekasi, Jawa Barat", "L2")],
+        [("Data Analyst", "PT Maju Jaya", "Jakarta Selatan, DKI Jakarta", "L1")],
+        [("Data Analyst", "PT Maju Jaya", "Jakarta Selatan, DKI Jakarta", "L1")],  # email ulang, tautan beda
+        [("Junior Data Scientist", "Startup Kita", "Bekasi", "L2")],
+        [("Data Analyst", "PT Maju Jaya", "Jakarta Selatan", "L1"), ("Junior Data Scientist", "Startup Kita", "Bekasi", "L2")],
+    ]
+    for i, items in enumerate(reports):
+        fake_llm.push_calls(("report_jobs", {"items": [
+            {"title": t, "company": c, "location": loc, "link": link} for t, c, loc, link in items]}))
+        with session_factory() as s:
+            assert collect(s, w(7, 6 + (i * 15) // 60, (i * 15) % 60), js) == []
+    # Langkah skor ikut jalan tiap tick (antrean LLM tiruan kosong -> gagal, tidak mengubah hasil ekstraksi).
+    extract_prompts = [p for p in fake_llm.prompts if "Subjek:" in p]
+    assert len(extract_prompts) == 5 and extract_prompts[0].startswith("Platform: JobStreet")
+    assert [p.splitlines()[0] for p in extract_prompts] == [
+        "Platform: JobStreet", "Platform: Glints", "Platform: Glints", "Platform: Kalibrr", "Platform: Indeed"]
+    got = {(r.source, r.url_normalized) for r in listings(session_factory)}
+    # Junior Data Scientist / Startup Kita / Bekasi dari Indeed (tautan sponsor) = dobel email Kalibrr (dedup_key)
+    assert got == {
+        ("email:jobstreet", "id.jobstreet.com/job/81234567"),
+        ("email:jobstreet", "id.jobstreet.com/job/81234999"),
+        ("email:glints", "glints.com/opportunities/jobs/2f8d3c7a-1b2c-4d5e-8f90-123456789abc"),
+        ("email:kalibrr", "kalibrr.com/c/startup-kita/jobs/654321"),
+        ("email:indeed", "indeed.com/viewjob?jk=a1b2c3d4e5f60789"),
+    }
+    with session_factory() as s:
+        done = {e.message_id: e.n_found for e in s.scalars(select(JobEmail))}
+    assert set(done) == {"<js@x>", "<gl@x>", "<gl2@x>", "<kb@x>", "<in@x>"}
+    assert done["<in@x>"] == 1 and done["<gl2@x>"] == 0  # dobel (url_normalized sama) tidak dihitung sebagai temuan baru
+    urls = [r.url for r in listings(session_factory) if r.source == "email:glints"]
+    assert urls == ["https://glints.com/id/opportunities/jobs/2f8d3c7a-1b2c-4d5e-8f90-123456789abc?utm_referrer=email&traceInfo=abc"]
+
+
 def test_score_llm_failure_falls_back_to_code(session_factory, fake_llm):
     add(session_factory, [nl("Junior Data Analyst", text="SQL, Python, Power BI. Fresh graduate")])
     js = JobSearch(llm=fake_llm, http=None)

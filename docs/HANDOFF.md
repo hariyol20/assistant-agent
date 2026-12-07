@@ -450,6 +450,23 @@ Tes parsing wajib (fungsi kode): 25rb=25000; 20k=20000; 2,5jt=2500000; 1,8jt=180
   Gmail (App Password, label Lowongan) tersambung; env Vercel diisi pengguna. prod_status 12.43 WIB: error_log
   kosong, tick 62/24 jam, Gmail 2 email (alert LinkedIn pengguna masih untuk "Co-Founder" -> lowongan senior,
   ditolak), Remotive 15 (semua ditolak). Digest pertama paling cepat Senin 7 Des 08.00 (perlu alert data analyst).
+- Email alert JobStreet/Glints/Kalibrr/Indeed (7 Des 2026, `app/jobs/`; BELUM commit saat catatan ini ditulis, lihat
+  status di bawah). Kode TIDAK membatasi pengirim: semua email di label `GMAIL_LABEL` diambil; pembatasnya filter Gmail
+  milik pengguna, jadi pengguna harus membuat filter "terapkan label Lowongan" untuk pengirim tiap situs. Format email asli
+  keempat situs BELUM terverifikasi (contoh tes SINTETIS, tebakan dari pola URL): cek email asli pertama lewat
+  `scripts/prod_status.py` lalu sesuaikan `_JUNK_LINK_RE` / `_JUNK_TEXT_RE` (text.py). Perubahan: (1) urls.py: id lowongan
+  jadi kunci dedup (JobStreet `/job/<id>`, Glints `/opportunities/jobs/<uuid>`, Kalibrr `/c/<perusahaan>/jobs/<id>`, Indeed
+  `viewjob?jk=`; lokale/slug/host regional tidak dihitung); tautan redirect (`click.*`, `cts.indeed.com`, sendgrid, Indeed
+  `pagead/clk` tanpa jk) dibiarkan utuh, tidak diikuti; halaman non-lowongan di situs itu hanya dibuang parameter
+  tracking-nya. (2) text.py: tautan navigasi/akun/artikel/pencarian tiap situs dibuang lewat pola URL, dan tautan redirect
+  lewat TEKS tautan ("Berhenti berlangganan", "Lihat semua lowongan", "Kelola ... alert", "Unduh aplikasi", dst.; cocok
+  penuh, judul lowongan tidak terpengaruh). (3) extract.py: prompt memuat "Platform: <nama>", baris > 200 karakter
+  dipotong untuk LLM (muat lebih banyak lowongan di 7.000 karakter), validasi judul/perusahaan terhadap seluruh email;
+  "2h lalu" = 2 hari (konteks "lalu"), "3h ago" = 3 jam, "Just posted" = hari ini. (4) sources.py `platform_of`: domain
+  pengirim dulu (alias seek.com -> jobstreet), lalu nama tampilan, lalu domain tautan. (5) collect.py: LLM yang
+  mengembalikan KOSONG (teramati sekali pada Kalibrr) sekarang jatuh ke heuristik, tidak lagi menandai email done dengan 0.
+  Kuota Groq tidak berubah (1 email/tick, maks. 10 per jalan, <= 2 panggilan LLM per tick). Tes: `tests/test_jobs_sites.py`
+  + `test_collect_other_job_sites_source_url_and_dedup` (test_sprint5); LLM sungguhan: `scripts/jobs_smoke.py --sites`.
 - TEMUAN Remotive (4 Des): API publik MENGABAIKAN category/search/limit dan selalu mengembalikan 15 lowongan
   acak yang sama (kebanyakan non-data, AS/Eropa). Dibiarkan aktif (1 request/hari, filter menolak semua);
   matikan dengan REMOTIVE_ENABLED=false bila mengganggu. Sumber nyata = email alert (+ Jooble bila ada key).

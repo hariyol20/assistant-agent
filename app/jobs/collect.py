@@ -123,8 +123,8 @@ def extract_emails(s: Session, now: datetime, js: JobSearch) -> None:
     if e is None:
         return
     day = today_wib(e.received_at) if e.received_at else today_wib(now)
-    source = f"email:{platform_of(e.sender or '')}"
     body, links = e.body or "", list(e.links or [])
+    source = f"email:{platform_of(e.sender or '', links)}"
     items = None
     if js.llm is not None:
         try:
@@ -135,7 +135,7 @@ def extract_emails(s: Session, now: datetime, js: JobSearch) -> None:
             log.warning("ekstraksi email gagal (%s/%s): %s", e.attempts, EMAIL_ATTEMPTS, exc)
             if e.attempts < EMAIL_ATTEMPTS:
                 return
-    if items is None:
+    if not items:  # LLM gagal 3x, atau mengembalikan kosong (kadang terjadi): cadangan heuristik
         items = extract_heuristic(body, links, source, day)
     counts = add_listings(s, items, today_wib(now))
     e.status, e.n_found, e.processed_at = "done", counts["new"] + counts["filtered"], now
