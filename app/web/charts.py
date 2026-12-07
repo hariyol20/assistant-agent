@@ -55,11 +55,17 @@ def meter(label: str, spent: int, budget: int) -> str:
         share = min(100.0, 100 * ratio)
         tail = f"lewat {rp(spent - budget)}" if spent > budget else f"sisa {rp(budget - spent)}"
         note = f"{rp(spent)} dari {rp(budget)} · {percent(spent, budget)}% · {tail}"
+    if budget > 0:
+        tone = {"over": "crit", "warn": "warn", "ok": "info"}[state]
+        badge = f'<span class="pill {tone}">{percent(spent, budget)}%</span>'
+        foot = f"<span>{rp(spent)} dari {rp(budget)}</span><span>{tail}</span>"
+    else:
+        badge, foot = "", f"<span>{escape(note)}</span>"
     return (
         f'<div class="meter" title="{escape(label)}: {escape(note)}">'
-        f'<div class="meter-head"><span>{mark}{escape(label)}</span></div>'
+        f'<div class="meter-head"><span>{mark}{escape(label)}</span>{badge}</div>'
         f'<div class="track"><div class="fill {state}" style="width:{share:.1f}%"></div></div>'
-        f'<div class="muted small">{escape(note)}</div></div>'
+        f'<div class="meter-foot muted small">{foot}</div></div>'
     )
 
 
@@ -67,7 +73,7 @@ def _frame(height: int, top_value: int, label: str) -> tuple[list[str], float, f
     """Bingkai SVG + garis bantu. Mengembalikan (bagian, y_dasar, tinggi_plot)."""
     base = height - _BOTTOM
     plot = base - _TOP
-    out = [f'<svg viewBox="0 0 {WIDTH} {height}" role="img" aria-label="{escape(label)}">']
+    out = [f'<svg class="chart" viewBox="0 0 {WIDTH} {height}" role="img" aria-label="{escape(label)}">']
     for frac in (0, 0.5, 1):
         y = base - plot * frac
         cls = "axis" if frac == 0 else "grid"
@@ -126,6 +132,8 @@ def cumulative_lines(days: list[str], actual: list[int | None], pace: list[float
     out.append(f'<polyline class="line-ref" points="{" ".join(xy(i, v) for i, v in enumerate(pace))}"/>')
     done = [(i, v) for i, v in enumerate(actual) if v is not None]
     if done:
+        under = [xy(done[0][0], 0), *(xy(i, v) for i, v in done), xy(done[-1][0], 0)]
+        out.append(f'<polygon class="area" points="{" ".join(under)}"/>')
         out.append(f'<polyline class="line-s1" points="{" ".join(xy(i, v) for i, v in done)}"/>')
         i, v = done[-1]
         x, y = xy(i, v).split(",")

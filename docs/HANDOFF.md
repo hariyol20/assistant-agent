@@ -537,6 +537,12 @@ Tes parsing wajib (fungsi kode): 25rb=25000; 20k=20000; 2,5jt=2500000; 1,8jt=180
 - Tes: `tests/test_web_jobs.py`. Tampilan dicek dengan data contoh (lebar 390 px); belum di HP.
 - Sisa K-09 (opsional, belum diminta): aksi tulis dari web (lewat service + action_log + CSRF).
 
+## 11j. Tampilan dashboard dirancang ulang (7 Des 2026; permintaan pengguna "lebih modern dan enak dilihat")
+- Tetap tanpa JavaScript/CDN/font luar. Sistem desain ada di `app/web/layout.py` (token warna terang/gelap, komponen `hero`,
+  `card`, `tile`, `item`, `pill`, `columns`, ikon SVG inline). Menu di bawah berikon (HP) atau sidebar (>= 900 px), tombol
+  "Segarkan", dua kolom di layar lebar, kartu "Ritme siklus" (waktu berjalan vs anggaran terpakai) dan sapaan di Beranda.
+- Halaman baru cukup memakai komponen itu; jangan menulis CSS per halaman.
+
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
 - Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python

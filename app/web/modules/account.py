@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.finance.fmt import WIB, tgl
 from app.web import auth
-from app.web.layout import card
+from app.web.layout import card, columns, heading, icon, item, item_list, pill
 from app.web.modules.finance import EXPORT_FORM
 
 
@@ -43,32 +43,31 @@ def load(s: Session, now: datetime, current_hash: str) -> list[Device]:
 
 
 def _download(module: str, label: str) -> str:
-    return (f'<form class="row" method="get" action="/dashboard/export.csv">'
-            f'<input type="hidden" name="modul" value="{module}"><button>{escape(label)}</button></form>')
+    return (f'<form method="get" action="/dashboard/export.csv"><input type="hidden" name="modul" value="{module}">'
+            f'<button class="ghost block">{icon("download")}{escape(label)}</button></form>')
 
 
 def render(devices: list[Device]) -> str:
-    rows = ""
+    rows = []
     for d in devices:
-        action = (
-            '<span class="muted small">perangkat ini</span>' if d.is_this else
+        action = pill("perangkat ini", "good") if d.is_this else (
             f'<form method="post" action="/dashboard/akun/cabut"><input type="hidden" name="id" '
-            f'value="{escape(d.id_hash)}"><button>Cabut</button></form>'
+            f'value="{escape(d.id_hash)}"><button class="ghost">Cabut</button></form>'
         )
-        rows += (f"<tr><td>{escape(d.name)}<div class=\"muted small\">terakhir {escape(d.last_seen)} WIB</div></td>"
-                 f'<td class="num">{action}</td></tr>')
+        rows.append(item(escape(d.name), f"terakhir {d.last_seen} WIB",
+                         lead_html=f'<span class="badge-ic">{icon("phone")}</span>', trail_html=action))
     exports = (
-        "<h2>Keuangan</h2>" + EXPORT_FORM
-        + "<h2 style=\"margin-top:12px\">Lainnya</h2>"
-        + '<div class="row" style="display:flex;gap:8px;flex-wrap:wrap">'
-        + _download("tasks", "Unduh CSV tugas") + _download("jobs", "Unduh CSV lowongan") + "</div>"
+        "<h3>Keuangan</h3>" + EXPORT_FORM + "<h3>Lainnya</h3>"
+        + _download("tasks", "Unduh CSV tugas") + '<div style="height:8px"></div>'
+        + _download("jobs", "Unduh CSV lowongan")
         + '<p class="muted small">Pemisah titik koma (;). Bisa juga lewat bot: "ekspor csv".</p>'
     )
-    devices_html = (
-        f"<table><tbody>{rows}</tbody></table>"
-        '<form class="row" method="post" action="/dashboard/logout" style="margin-top:12px">'
-        "<button>Keluar dari perangkat ini</button></form>"
-        '<form class="row" method="post" action="/dashboard/akun/keluar-semua" style="margin-top:8px">'
-        "<button>Keluar dari semua perangkat</button></form>"
+    sessions = (
+        item_list(rows)
+        + '<form method="post" action="/dashboard/logout" style="margin-top:16px">'
+        '<button class="ghost block">Keluar dari perangkat ini</button></form>'
+        '<form method="post" action="/dashboard/akun/keluar-semua" style="margin-top:8px">'
+        '<button class="danger block">Keluar dari semua perangkat</button></form>'
     )
-    return "<h1>Ekspor & perangkat</h1>" + card("Unduh data", exports) + card("Perangkat yang masuk", devices_html)
+    return heading("Ekspor & perangkat") + columns(
+        card("Perangkat yang masuk", sessions, "lock"), card("Unduh data", exports, "download"))

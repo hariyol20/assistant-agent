@@ -80,18 +80,17 @@ def _clear_cookie(response: Response) -> None:
 
 
 def login_page(settings: Settings, message: str = "", status: int = 401) -> HTMLResponse:
-    body = "<main><h1>Dashboard asisten</h1>"
-    if message:
-        body += f'<p class="card">{escape(message)}</p>'
+    body = f'<div class="notice" style="margin:0 0 14px">{escape(message)}</div>' if message else ""
     body += layout.card(
-        "Masuk lewat bot", '<p>Buka chat bot di Telegram, ketik <b>dashboard</b>, lalu buka tautan yang dikirim.</p>')
+        "Masuk lewat bot", '<p>Buka chat bot di Telegram, ketik <b>dashboard</b>, lalu buka tautan yang dikirim.</p>',
+        "logo")
     if settings.dashboard_password_hash.get_secret_value():
         body += layout.card(
             "Masuk dengan sandi",
-            '<form class="row" method="post" action="/dashboard/login">'
+            '<form method="post" action="/dashboard/login">'
             '<input type="password" name="sandi" autocomplete="current-password" required maxlength="200" '
-            'aria-label="Sandi" placeholder="Sandi dashboard"><button>Masuk</button></form>')
-    return _html(layout.document("Masuk", body + "</main>"), status)
+            'aria-label="Sandi" placeholder="Sandi dashboard"><button class="block">Masuk</button></form>', "lock")
+    return _html(layout.auth_page("Masuk", body), status)
 
 
 def _error_page(settings: Settings, factory_provider: FactoryProvider, where: str, exc: Exception) -> HTMLResponse:
@@ -284,14 +283,11 @@ def link_confirm(token: str, settings: Settings = Depends(get_settings)) -> Resp
     """Hanya menampilkan tombol (TIDAK memakai tautan), supaya pratinjau Telegram tidak menghabiskannya."""
     if not auth.valid_token_format(token):
         return login_page(settings, _BAD_LINK, status=404)
-    body = (
-        "<main><h1>Dashboard asisten</h1>"
-        + layout.card("Konfirmasi masuk",
-                      f'<form method="post" action="/dashboard/masuk/{token}"><button>Buka dashboard</button></form>'
-                      '<p class="muted small">Perangkat ini akan diingat 30 hari.</p>')
-        + "</main>"
-    )
-    return _html(layout.document("Masuk", body))
+    body = layout.card(
+        "Konfirmasi masuk",
+        f'<form method="post" action="/dashboard/masuk/{token}"><button class="block">Buka dashboard</button></form>'
+        '<p class="muted small">Perangkat ini akan diingat 30 hari.</p>', "lock")
+    return _html(layout.auth_page("Masuk", body))
 
 
 @router.post("/masuk/{token}", dependencies=[Depends(same_origin)])
