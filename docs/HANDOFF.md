@@ -436,7 +436,7 @@ Tes parsing wajib (fungsi kode): 25rb=25000; 20k=20000; 2,5jt=2500000; 1,8jt=180
   belum ada di profilmu" dihitung KODE; tips (selalu Bahasa Indonesia) + kalimat ringkasan CV (bahasa lowongan)
   dari LLM, divalidasi sama. Bahasa: hitungan kata umum Inggris vs Indonesia di judul+deskripsi (seri = Indonesia).
   Tanpa LLM: saran CV = pencocokan skill saja; cover letter tidak bisa. LLM error -> error_log `llm:letter`,
-  429 -> "kuota lagi penuh". Tanpa nomor / placeholder ("saran cv #<id>", nomor > 20) -> petunjuk KODE. Batasan: CV tidak disimpan, jadi draf hanya berbasis profil (ringkasan <= 400
+  429 -> "kuota lagi penuh". Tanpa nomor / placeholder ("saran cv #<id>", nomor > 20) -> petunjuk KODE; deskripsi tempelan < 40 karakter (mis. "<deskripsi>") ditolak dengan petunjuk, tanpa LLM. Batasan: CV tidak disimpan, jadi draf hanya berbasis profil (ringkasan <= 400
   karakter); LLM masih bisa sedikit melebih-lebihkan pengalaman yang tidak memuat nama skill (tidak bisa dicek
   kode) -> pengguna wajib membaca ulang. Tes: `tests/test_j09.py`; LLM sungguhan: `scripts/jobs_smoke.py --letter`.
 - Provider LLM: `complete(..., max_tokens, force_tool)`; Groq `tool_choice="required"`, Gemini mode ANY.

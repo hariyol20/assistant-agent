@@ -21,6 +21,7 @@ from app.jobs.profile import SKILL_PATTERNS, Profile, strip_contacts
 from app.llm.base import LLMProvider, ToolSpec
 
 DESC_CHARS = 3000  # deskripsi tempelan: ~1 rb token
+MIN_DESC_CHARS = 40  # lebih pendek dari ini (mis. "<deskripsi>") dianggap bukan deskripsi
 MAX_PARAGRAPHS = 4
 MAX_PARAGRAPH_CHARS = 900
 MAX_LETTER_CHARS = 2400

@@ -229,6 +229,11 @@ def test_letter_errors_and_without_llm(session_factory, talk, talk_llm, fake_llm
         assert "Tulis nomor lowongannya" in talk_llm(text), text
         assert talk_llm.intents[-1] == "job_letter_hint"
     assert len(fake_llm.prompts) == calls
+    # Deskripsi kosong / terlalu pendek / placeholder "<deskripsi>" ditiru apa adanya -> petunjuk, tanpa LLM.
+    for text in ("cover letter 2: <deskripsi>", "saran cv 2:", "cover letter 2: <tempel deskripsi>",
+                 "saran cv #1: ok"):
+        assert "Deskripsinya belum kebaca" in talk_llm(text), text
+    assert len(fake_llm.prompts) == calls
     # Kalimat to-do yang diawali "surat lamaran" tetap bukan perintah lowongan.
     fake_llm.push_calls(text="oke")
     talk_llm("surat lamaran harus dikirim besok jam 9")

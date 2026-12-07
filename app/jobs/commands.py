@@ -72,7 +72,7 @@ _LETTER_RE = re.compile(
     r"^(?P<kind>cover\s*letter|surat\s+lamaran|saran\s+cv|tips\s+cv|sesuaikan\s+cv)\s+"
     r"(?:(?:untuk\s+)?(?:lowongan|loker|no\.?|nomor)\s*)?(?P<ref>#?\d{1,5})"
     r"(?:\s+(?:(?:pakai|dalam|in)\s+)?(?:bahasa\s+)?(?P<lang>inggris|english|indonesia|indo))?\s*[.!]?"
-    r"(?:\s*:\s*(?P<desc>.+))?$",
+    r"(?:\s*:\s*(?P<desc>.*))?$",
     re.I | re.S,
 )
 # Perintah J-09 tanpa nomor ("saran cv", "cover letter #<id>", "surat lamaran nomor") -> petunjuk, bukan LLM chat.
@@ -252,6 +252,11 @@ def letter_command(ctx: Ctx, kind: str, ref: str, lang: str | None, desc: str | 
         return f'{hint} Untuk lowongan lain pakai #id, mis. "cover letter #12" (lihat "lowongan lain" / "lamaran").'
     j = jobs[0]
     pasted = L.clean_desc(desc or "")
+    if desc is not None and len(pasted) < L.MIN_DESC_CHARS:
+        # Kosong, terlalu pendek, atau placeholder ditiru apa adanya ("<deskripsi>"): jangan kirim ke LLM.
+        return (f'Deskripsinya belum kebaca (kosong atau terlalu pendek). Tempel teks deskripsi lowongannya '
+                f'setelah titik dua, mis. "{kind.lower()} {ref}: Kami mencari Data Analyst ... Kualifikasi: ...", '
+                f'atau kirim "{kind.lower()} {ref}" saja untuk pakai potongan yang tersimpan.')
     job = L.JobInfo(j.title, j.company, j.location, j.work_mode, j.job_type,
                     pasted or " ".join((j.snippet or "").split()), bool(pasted))
     if lang:
