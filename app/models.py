@@ -365,3 +365,36 @@ class JobRun(Base):
     )
     found: Mapped[int | None] = mapped_column(Integer)
     note: Mapped[str | None] = mapped_column(Text)
+
+
+# --- K-09: dashboard web ------------------------------------------------------------
+
+
+class WebSession(Base):
+    """Tautan masuk sekali pakai (kind 'link') atau sesi perangkat (kind 'session').
+    id_hash = SHA-256 token; token asli tidak pernah disimpan."""
+
+    __tablename__ = "web_sessions"
+    __table_args__ = (CheckConstraint("kind in ('link', 'session')", name="web_sessions_kind_valid"),)
+
+    id_hash: Mapped[str] = mapped_column(Text, primary_key=True)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    user_agent: Mapped[str | None] = mapped_column(Text)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class WebLoginAttempt(Base):
+    """Percobaan sandi dashboard yang gagal (kunci sementara)."""
+
+    __tablename__ = "web_login_attempts"
+
+    id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    ip_hash: Mapped[str | None] = mapped_column(Text)

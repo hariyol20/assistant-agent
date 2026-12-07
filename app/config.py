@@ -48,6 +48,11 @@ class Settings(BaseSettings):
     jooble_host: str = "id.jooble.org"
     remotive_enabled: bool = True
 
+    # K-09 dashboard web. false = semua rute /dashboard mati (tombol darurat).
+    dashboard_enabled: bool = True
+    # Hash sandi (scripts/make_dashboard_hash.py). Kosong = login sandi mati, hanya tautan dari bot.
+    dashboard_password_hash: SecretStr = SecretStr("")
+
     @field_validator("owner_telegram_id", "public_base_url", "gmail_address", "jooble_host", mode="before")
     @classmethod
     def _strip(cls, value: object) -> str:
@@ -69,6 +74,7 @@ class Settings(BaseSettings):
             self.gemini_api_key.get_secret_value(),
             self.gmail_app_password.get_secret_value(),
             self.jooble_api_key.get_secret_value(),
+            self.dashboard_password_hash.get_secret_value(),
         ]
         for url in values[:2]:
             password = _password_of(url)

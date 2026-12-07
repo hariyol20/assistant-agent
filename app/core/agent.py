@@ -50,6 +50,7 @@ from app.finance.service import (
     undo_last,
 )
 from app.jobs import commands as job_commands
+from app.web import commands as web_commands
 from app.llm.base import LLMError, LLMProvider, ToolCall, ToolSpec
 from app.tasks.parsing import (
     TASK_ACTIONS,
@@ -83,7 +84,8 @@ HELP = (
     '• cek: "sisa jatah harian berapa?", "bulan ini paling banyak habis buat apa?"\n'
     '• anggaran/siklus: "anggaran transport jadi 150rb", "kiriman masuk 5.729.000"\n'
     '• tagihan kos: "bayar kos 1.550.000" (otomatis lunas), "kos udah dibayar belum?"\n'
-    '• ekspor: "ekspor csv", "ekspor csv siklus lalu", "ekspor csv semua", "ekspor csv termasuk dihapus", '
+    '• dashboard web: "dashboard" (tautan masuk), "keluar semua dashboard"\n'
+    '• ekspor: "ekspor csv","ekspor csv siklus lalu", "ekspor csv semua", "ekspor csv termasuk dihapus", '
     '"ekspor csv tugas", "ekspor csv lowongan" (file titik koma)\n'
     '• lowongan: digest Senin-Sabtu 08.00; balas "simpan 2", "lamar 1", "abaikan 3", '
     '"simpan 2 tenggat 15 Des", "wawancara 1 Jumat jam 10"; "lowongan", '
@@ -603,8 +605,8 @@ def respond(
             reply = undo_last(ctx)
             s.commit()
             return "undo_last", reply
-        routed = job_commands.route(ctx, text, llm, job_sources(settings),
-                                    job_commands.llm_error_logger(session_factory, settings))
+        routed = web_commands.route(ctx, text, settings) or job_commands.route(
+            ctx, text, llm, job_sources(settings), job_commands.llm_error_logger(session_factory, settings))
         s.commit()  # simpan pembatalan pertanyaan tertunda (jika ada) + perintah lowongan
     if routed is not None:
         intent, reply = routed

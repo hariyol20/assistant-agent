@@ -13,6 +13,7 @@ from app.finance.export import parse_export_command, run_export
 from app.llm.base import LLMProvider
 from app.messaging.base import IncomingMessage, MessagingAdapter
 from app.models import MessageLog
+from app.web.commands import LINK_INTENT, LOG_PLACEHOLDER
 
 REPLY_UNSUPPORTED = "Maaf, jenis pesan ini belum didukung. Kirim teks aja ya (atau CV dalam PDF)."
 MAX_CV_BYTES = 5 * 1024 * 1024
@@ -99,7 +100,7 @@ def handle_incoming(
                 "channel": msg.channel,
                 "msg_id": f"out:{sent_ids[0] if sent_ids else msg.msg_id}",
                 "direction": "out",
-                "body": reply,
+                "body": LOG_PLACEHOLDER if intent == LINK_INTENT else reply,
                 "intent": intent,
             },
             ["channel", "msg_id"],

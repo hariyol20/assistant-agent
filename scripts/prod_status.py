@@ -71,6 +71,11 @@ def main() -> None:
             for r in c.execute(text(f"select key, ran_at {WIB}, found, note from job_runs order by ran_at desc limit 6")):
                 print(f"   run {r[0]} {r[1]:%d/%m %H:%M} found={r[2]} {r[3] or ''}")
             print("profil kerja tersimpan:", bool(c.scalar(text("select count(*) from job_profile"))))
+        if c.scalar(text("select to_regclass('web_sessions') is not null")):
+            print("dashboard: sesi aktif", c.scalar(text(
+                "select count(*) from web_sessions where kind = 'session' and revoked_at is null "
+                "and expires_at > now()")), "| sandi gagal 24 jam", c.scalar(text(
+                    "select count(*) from web_login_attempts where created_at > now() - interval '24 hours'")))
 
 
 if __name__ == "__main__":

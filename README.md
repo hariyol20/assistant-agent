@@ -259,6 +259,21 @@ Tanpa migrasi. Detail: docs/HANDOFF.md bagian 11f. Ketik di Telegram: `ekspor cs
 Google Sheets, atau Power BI). Hanya membaca data (tidak ada yang berubah, tidak bisa di-undo).
 Tes terkait: `.\.venv\Scripts\python.exe -m pytest tests\test_export.py tests\test_telegram_adapter.py -q`.
 
+## K-09 fase B1: dashboard web (Beranda + Keuangan)
+
+Detail: docs/HANDOFF.md bagian 11g. Urutan deploy (migrasi SEBELUM push):
+
+1. Migrasi produksi (menambah dua tabel, tidak mengubah yang lama):
+   `.\.venv\Scripts\python.exe -m alembic upgrade head` (revisi `0007_web`).
+2. Push ke main (Vercel deploy otomatis).
+3. Pastikan `PUBLIC_BASE_URL=https://assistant-agent-ftzi.vercel.app` ada di env Vercel (Production).
+4. (Opsional) Login dengan sandi: `.\.venv\Scripts\python.exe scripts\make_dashboard_hash.py`, salin baris
+   `DASHBOARD_PASSWORD_HASH=...` ke env Vercel, lalu Redeploy. Sandi dan hash tidak ditempel ke chat.
+
+Pakai: ketik `dashboard` di bot, buka tautannya, tekan "Buka dashboard". Setelah itu cukup buka
+`https://assistant-agent-ftzi.vercel.app/dashboard` (perangkat diingat 30 hari). Cabut semua akses:
+`keluar semua dashboard`. Matikan total: `DASHBOARD_ENABLED=false` lalu Redeploy.
+
 ## Cek Definition of Done Sprint 0
 
 Jalankan di SQL Editor Neon (branch production):

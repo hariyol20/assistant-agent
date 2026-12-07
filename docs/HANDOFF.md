@@ -492,6 +492,29 @@ Tes parsing wajib (fungsi kode): 25rb=25000; 20k=20000; 2,5jt=2500000; 1,8jt=180
   webhook, pemilik saja, error kirim) + 3 tes `send_document` di `tests/test_telegram_adapter.py`; `FakeTelegram` kini membaca multipart
   (`docs()`).
 
+## 11g. K-09 fase B1: dashboard web, Beranda + Keuangan (dikerjakan 7 Des 2026)
+- Keputusan pengguna: dashboard permanen untuk 3 modul; membaca database yang sama dengan bot (tanpa sinkronisasi); HANYA BACA
+  (ubah data tetap lewat bot); login tautan dari bot DAN sandi; sesi 30 hari; muat ulang manual (tanpa auto-refresh, agar Neon
+  Free 100 CU-jam tidak habis); urutan Keuangan (B1), To-Do (B2), Lowongan (B3).
+- Migrasi `0007_web`: `web_sessions` (hash SHA-256 tautan/sesi, kedaluwarsa, user agent dipotong 120, revoked_at) dan
+  `web_login_attempts` (percobaan sandi gagal). Aditif. Dev sudah dimigrasi; PRODUKSI dijalankan pengguna sebelum push.
+- Rute `app/web/routes.py` (prefix `/dashboard`): beranda, `/keuangan?c=<id>`, `/akun` (unduh CSV 3 modul + daftar perangkat),
+  `/export.csv`, `/login` (sandi), `/masuk/<token>` (tautan), `/logout`, `/akun/cabut`, `/akun/keluar-semua`.
+- Tautan: bot "dashboard" -> token 256 bit, sekali pakai, 10 menit; GET hanya menampilkan tombol (pratinjau Telegram tidak
+  menghabiskannya), POST menukarnya jadi cookie `dash_sid` (HttpOnly, Secure, SameSite=Lax, Path=/dashboard, 30 hari sliding,
+  maks. 5 perangkat). "keluar semua dashboard" mencabut semua. `message_log` menyimpan "[tautan dashboard dikirim]", bukan tautannya.
+- Sandi: `DASHBOARD_PASSWORD_HASH` (scrypt, dibuat `scripts/make_dashboard_hash.py`, minimal 12 karakter; kosong = login sandi
+  404). > 5 gagal dalam 15 menit = login sandi dikunci untuk semua (tautan bot tetap bisa).
+- Keamanan: CSP `default-src 'none'` (tanpa JavaScript/CDN), no-store, noindex, semua teks di-escape, POST memeriksa Origin,
+  format token/cookie dicek sebelum menyentuh DB, `DASHBOARD_ENABLED=false` mematikan semua rute.
+- Tampilan: `layout.py` (CSS terang/gelap, mobile-first), `charts.py` (SVG/HTML murni: meter anggaran, kolom harian, kumulatif vs
+  jalur anggaran, banding siklus, alokasi uang), satu berkas per halaman di `app/web/modules/`. Angka keuangan di
+  `app/finance/report_data.py` (grafik hanya kategori variabel; jatah harian dari `compute_status`). Tiap grafik punya angka
+  teks/tabel. Navigasi To-Do dan Lowongan masih abu-abu (B2/B3).
+- Tampilan diperiksa dengan data contoh di Edge headless (terang dan gelap, lebar 390 px). BELUM dicoba di HP sungguhan atau
+  peramban dalam Telegram (cookie dan unduhan CSV di sana belum diverifikasi).
+- Tes: `tests/test_web_auth.py`, `tests/test_web.py`, `tests/test_charts.py`, `tests/test_report_data.py`.
+
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
 - Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python

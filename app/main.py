@@ -32,6 +32,7 @@ from app.llm.base import LLMProvider  # noqa: E402
 from app.messaging.base import MessagingAdapter  # noqa: E402
 from app.messaging.telegram import TelegramAdapter  # noqa: E402
 from app.models import TickLog  # noqa: E402
+from app.web.routes import router as dashboard_router  # noqa: E402
 
 logging.basicConfig(level=logging.INFO)
 # httpx mencatat URL permintaan (berisi token bot) di level INFO: matikan.
@@ -40,6 +41,7 @@ logging.getLogger("httpcore").setLevel(logging.WARNING)
 log = logging.getLogger("assistant")
 
 app = FastAPI(title="assistant-agent", docs_url=None, redoc_url=None, openapi_url=None)
+app.include_router(dashboard_router)  # K-09: dashboard web (hanya baca)
 
 _http_client = httpx.Client(timeout=10.0)
 _llm_client = httpx.Client(timeout=get_settings().llm_timeout_seconds)

@@ -36,7 +36,7 @@ TABLES = [
     "message_log", "tick_log", "error_log", "action_log", "transactions",
     "cycle_budgets", "budget_cycles", "categories", "settings", "tasks",
     "bill_payments", "recurring_bills", "budget_alerts", "outbound_queue",
-    "job_profile", "job_listings", "job_emails", "job_runs",
+    "job_profile", "job_listings", "job_emails", "job_runs", "web_sessions", "web_login_attempts",
 ]
 DB_FIXTURES = {"session_factory", "client", "make_client", "talk"}
 
