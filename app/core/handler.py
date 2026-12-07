@@ -9,6 +9,7 @@ from app.config import Settings
 from app.core.agent import respond, respond_file
 from app.db import SessionFactory, insert_ignore
 from app.errors import log_error
+from app.finance.export import parse_export_command, run_export
 from app.llm.base import LLMProvider
 from app.messaging.base import IncomingMessage, MessagingAdapter
 from app.models import MessageLog
@@ -76,9 +77,15 @@ def handle_incoming(
         intent, reply = "unsupported", REPLY_UNSUPPORTED
     else:
         try:
-            intent, reply = respond(
-                session_factory, settings, msg.msg_id, msg.text, llm, now or datetime.now(UTC)
-            )
+            export_req = parse_export_command(msg.text)
+            if export_req is not None:  # K-09: ekspor CSV (baca saja, kirim berkas)
+                intent, reply = run_export(
+                    session_factory, adapter, msg.chat_id, export_req, now or datetime.now(UTC)
+                )
+            else:
+                intent, reply = respond(
+                    session_factory, settings, msg.msg_id, msg.text, llm, now or datetime.now(UTC)
+                )
         except Exception as exc:  # transaksi DB di agent di-rollback; tetap balas pengguna
             log_error(session_factory, settings, "agent", exc, {"msg_id": msg.msg_id})
             intent, reply = "error", REPLY_ERROR

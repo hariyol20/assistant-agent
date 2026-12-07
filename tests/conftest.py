@@ -169,13 +169,38 @@ class FakeTelegram:
         if self.queued:
             status, data = self.queued.pop(0)
             return httpx.Response(status, json=data)
-        body = json.loads(request.content or b"{}")
+        content_type = request.headers.get("content-type", "")
+        if content_type.startswith("multipart/form-data"):
+            body = _parse_multipart(content_type, request.content)
+        else:
+            body = json.loads(request.content or b"{}")
         body["_method"] = request.url.path.rsplit("/", 1)[-1]
         self.sent.append(body)
         return httpx.Response(200, json={"ok": True, "result": {"message_id": len(self.sent)}})
 
     def texts(self) -> list[str]:
         return [m["text"] for m in self.sent if m["_method"] == "sendMessage"]
+
+    def docs(self) -> list[dict[str, Any]]:
+        """Dokumen terkirim: chat_id, caption, _filename, _file (bytes)."""
+        return [m for m in self.sent if m["_method"] == "sendDocument"]
+
+
+def _parse_multipart(content_type: str, content: bytes) -> dict[str, Any]:
+    """Isi permintaan multipart/form-data (sendDocument) menjadi dict field + _filename/_file."""
+    from email import message_from_bytes
+    from email.policy import HTTP
+
+    msg = message_from_bytes(f"Content-Type: {content_type}\r\n\r\n".encode() + content, policy=HTTP)
+    out: dict[str, Any] = {}
+    for part in msg.iter_parts():
+        name = part.get_param("name", header="content-disposition")
+        payload = part.get_payload(decode=True) or b""
+        if part.get_filename():
+            out["_filename"], out["_file"] = part.get_filename(), payload
+        else:
+            out[str(name)] = payload.decode("utf-8")
+    return out
 
 
 @pytest.fixture

@@ -83,6 +83,8 @@ HELP = (
     '• cek: "sisa jatah harian berapa?", "bulan ini paling banyak habis buat apa?"\n'
     '• anggaran/siklus: "anggaran transport jadi 150rb", "kiriman masuk 5.729.000"\n'
     '• tagihan kos: "bayar kos 1.550.000" (otomatis lunas), "kos udah dibayar belum?"\n'
+    '• ekspor: "ekspor csv", "ekspor csv siklus lalu", "ekspor csv semua", "ekspor csv termasuk dihapus", '
+    '"ekspor csv tugas", "ekspor csv lowongan" (file titik koma)\n'
     '• lowongan: digest Senin-Sabtu 08.00; balas "simpan 2", "lamar 1", "abaikan 3", '
     '"simpan 2 tenggat 15 Des", "wawancara 1 Jumat jam 10"; "lowongan", '
     '"lowongan lain", "lamaran", "cek lowongan"; draf "cover letter 2", "saran cv 2" (cuma draf, nggak dikirim)\n'

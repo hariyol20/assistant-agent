@@ -40,3 +40,7 @@ class MessagingAdapter(ABC):
     def download_file(self, file_id: str, max_bytes: int) -> bytes | None:
         """Isi dokumen dari pesan masuk. None bila lebih besar dari max_bytes."""
         raise NotImplementedError
+
+    def send_document(self, recipient_id: str, filename: str, data: bytes, caption: str = "") -> str:
+        """Kirim berkas (mis. ekspor CSV). Mengembalikan id pesan terkirim."""
+        raise NotImplementedError

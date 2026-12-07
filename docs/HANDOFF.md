@@ -471,6 +471,27 @@ Tes parsing wajib (fungsi kode): 25rb=25000; 20k=20000; 2,5jt=2500000; 1,8jt=180
   acak yang sama (kebanyakan non-data, AS/Eropa). Dibiarkan aktif (1 request/hari, filter menolak semua);
   matikan dengan REMOTIVE_ENABLED=false bila mengganggu. Sumber nyata = email alert (+ Jooble bila ada key).
 
+## 11f. K-09 fase A: ekspor CSV lewat chat (dikerjakan 7 Des 2026; tanpa migrasi)
+- Rencana lengkap K-09 (dashboard web 3 modul, login tautan bot + sandi, sesi 30 hari, migrasi 0007 `web_sessions` +
+  `web_login_attempts`, fase B1 Keuangan, B2 To-Do, B3 Lowongan, hanya baca, refresh manual) ada di catatan sesi
+  `rencana-k09-dashboard-v2.md`; keputusan pengguna di bagian "0b" berkas itu. Fase A = langkah pertamanya.
+- Perintah (pola KODE, tanpa LLM, `app/finance/export.py::parse_export_command`; hanya pesan <= 9 kata yang SEMUA katanya dikenal, jadi
+  "ekspor laporan ke bos besok" tetap tugas): "ekspor csv" (transaksi siklus ini), "ekspor csv siklus lalu", "ekspor csv semua",
+  "ekspor csv termasuk dihapus" (transaksi yang sudah dihapus ikut, kolom `dihapus_wib` terisi, tidak masuk total caption),
+  "ekspor csv tugas", "ekspor csv lowongan". Di `handler.py` dicek SEBELUM `respond()` (respond tidak berubah); hanya pemilik.
+- Format: UTF-8 BOM, pemisah TITIK KOMA (`;`), CRLF, nominal bilangan bulat rupiah, tanggal ISO WIB, jam WIB `YYYY-MM-DD HH:MM:SS`.
+  Sel teks yang diawali `= + - @ tab CR` diberi awalan `'` (CSV injection). Maks. 20.000 baris (dipotong + catatan di caption).
+  Keuangan: `id;tanggal;jenis;kategori;deskripsi;nominal;jenis_pemasukan;alokasi_tambahan;siklus_mulai;dicatat_wib;dihapus_wib`.
+  Tugas: `id;judul;status;prioritas;tanggal;jam_wib;berulang;seri_id;dibuat_wib;selesai_wib` (tanpa yang dibatalkan, kecuali opsi dihapus).
+  Lowongan: `id;sumber;judul;perusahaan;lokasi;mode;gaji;skor;status;tahap;alasan_filter;tanggal_posting;ditemukan_wib;url` (tautan
+  bersih, tanpa isi email). Tanpa siklus berjalan, "ekspor csv" mengirim semua transaksi dan caption menyebutnya.
+- Hanya MEMBACA: tidak ada action_log, tidak ada undo. Intent log `export_csv`.
+- `MessagingAdapter.send_document(recipient_id, filename, data, caption)` baru (Telegram `sendDocument` multipart, bot maks. 50 MB, caption
+  dipotong 1024). `TelegramAdapter.call(..., files=...)` memakai coba ulang 429 yang sama; error tanpa token.
+- Tes: `tests/test_export.py` (pengenal, isi CSV, batas siklus inklusif, dihapus, injeksi, tugas, lowongan, potongan baris, lewat
+  webhook, pemilik saja, error kirim) + 3 tes `send_document` di `tests/test_telegram_adapter.py`; `FakeTelegram` kini membaca multipart
+  (`docs()`).
+
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
 - Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python

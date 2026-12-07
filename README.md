@@ -251,6 +251,14 @@ Contoh di Telegram: `profil kerja` · kirim CV (PDF) · `tambah skill Tableau` �
 `abaikan 3` · `lowongan lain` · `lamaran` · `wawancara #12`.
 Tenggat jadi to-do (J-10): `simpan 2 tenggat 15 Des` · `lamar 1 deadline Jumat` · `wawancara 1 Jumat jam 10`.
 
+## K-09 fase A: ekspor CSV lewat chat
+
+Tanpa migrasi. Detail: docs/HANDOFF.md bagian 11f. Ketik di Telegram: `ekspor csv` (transaksi siklus ini) ·
+`ekspor csv siklus lalu` · `ekspor csv semua` · `ekspor csv termasuk dihapus` · `ekspor csv tugas` ·
+`ekspor csv lowongan`. Bot mengirim berkas `.csv` (pemisah titik koma `;`, UTF-8 BOM; buka di Excel,
+Google Sheets, atau Power BI). Hanya membaca data (tidak ada yang berubah, tidak bisa di-undo).
+Tes terkait: `.\.venv\Scripts\python.exe -m pytest tests\test_export.py tests\test_telegram_adapter.py -q`.
+
 ## Cek Definition of Done Sprint 0
 
 Jalankan di SQL Editor Neon (branch production):

@@ -16,6 +16,7 @@ from app.messaging.base import IncomingMessage, MessagingAdapter
 
 API_BASE = "https://api.telegram.org"
 MAX_MESSAGE_LEN = 4096
+MAX_CAPTION_LEN = 1024
 MAX_RETRY_WAIT_SECONDS = 5.0  # 429 dengan retry_after lebih lama: menyerah, jangan habiskan durasi fungsi
 SECRET_HEADER = "x-telegram-bot-api-secret-token"
 SECRET_TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{1,256}")
@@ -91,14 +92,18 @@ class TelegramAdapter(MessagingAdapter):
             )
         ]
 
-    def call(self, method: str, params: dict[str, Any]) -> Any:
-        """Panggil Bot API. Hormati 429 (retry_after) dengan satu kali coba ulang singkat."""
+    def call(self, method: str, params: dict[str, Any], files: dict[str, Any] | None = None) -> Any:
+        """Panggil Bot API. Hormati 429 (retry_after) dengan satu kali coba ulang singkat.
+        `files` (httpx): kirim multipart/form-data, `params` menjadi field form."""
         if not self._token:
             raise TelegramError("TELEGRAM_BOT_TOKEN belum diisi")
         url = f"{API_BASE}/bot{self._token}/{method}"
         for attempt in range(2):
             try:
-                response = self._client.post(url, json=params)
+                if files:
+                    response = self._client.post(url, data=params, files=files, timeout=30.0)
+                else:
+                    response = self._client.post(url, json=params)
             except httpx.HTTPError as exc:
                 raise TelegramError(f"{method}: {type(exc).__name__}") from None
             try:
@@ -131,6 +136,14 @@ class TelegramAdapter(MessagingAdapter):
         if response.status_code != 200:
             raise TelegramError(f"download: HTTP {response.status_code}")
         return response.content if len(response.content) <= max_bytes else None
+
+    def send_document(self, recipient_id: str, filename: str, data: bytes, caption: str = "") -> str:
+        """sendDocument (multipart). Bot boleh mengirim berkas sampai 50 MB; caption maks. 1024 karakter."""
+        params: dict[str, Any] = {"chat_id": recipient_id}
+        if caption:
+            params["caption"] = caption[:MAX_CAPTION_LEN]
+        result = self.call("sendDocument", params, files={"document": (filename, data, "text/csv")})
+        return str((result or {}).get("message_id", ""))
 
     def send_text(self, recipient_id: str, text: str) -> list[str]:
         sent: list[str] = []
