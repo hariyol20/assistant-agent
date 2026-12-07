@@ -12,21 +12,31 @@ from urllib.parse import quote
 
 from app.finance.fmt import WIB, tgl
 
-# Warna data memakai palet bawaan skill dataviz (sudah divalidasi untuk buta warna).
-CSS = """
-:root{color-scheme:light dark;
+_LIGHT = """color-scheme:light;
 --page:#f3f5f9;--surface:#fff;--soft:#f6f8fc;--ink:#101828;--ink2:#5d6779;--line:#e9ecf2;--axis:#cdd3de;
 --accent:#2563eb;--accent-soft:#e8effd;--link:#1d5bd0;
 --s1:#257de0;--s2:#f47230;--s3:#00b894;--rest:#cdd3de;--track:#e9eef8;
 --good:#0aac23;--warn:#fbb315;--crit:#dc3c3d;
 --warn-soft:#fff3d6;--crit-soft:#fde6e6;--good-soft:#e2f6e5;
---shadow:0 1px 2px rgba(16,24,40,.04),0 6px 20px rgba(16,24,40,.06)}
-@media (prefers-color-scheme:dark){:root{
+--shadow:0 1px 2px rgba(16,24,40,.04),0 6px 20px rgba(16,24,40,.06)"""
+_DARK = """color-scheme:dark;
 --page:#0e1116;--surface:#171b22;--soft:#1d222b;--ink:#e9ecf2;--ink2:#9aa4b5;--line:#262c36;--axis:#3a424f;
 --accent:#3b7ff0;--accent-soft:#1c2a44;--link:#82b4fa;
 --s1:#338ced;--s2:#e76624;--s3:#00a888;--rest:#3a424f;--track:#252b35;
 --warn-soft:#3a2f12;--crit-soft:#3d1f22;--good-soft:#16321d;
---shadow:0 1px 2px rgba(0,0,0,.4)}}
+--shadow:0 1px 2px rgba(0,0,0,.4)"""
+
+# Tema: bawaan mengikuti perangkat; pilihan pengguna (atribut data-theme di <html>) menang dua arah.
+_THEMES = (
+    ":root{" + _LIGHT + "}"
+    "@media (prefers-color-scheme:dark){:root:not([data-theme=light]){" + _DARK + "}"
+    ":root:not([data-theme=light]) .to-dark{display:none}:root:not([data-theme=light]) .to-light{display:flex}}"
+    ":root[data-theme=dark]{" + _DARK + "}"
+    ":root[data-theme=dark] .to-dark{display:none}:root[data-theme=dark] .to-light{display:flex}"
+)
+
+# Warna data memakai palet bawaan skill dataviz (sudah divalidasi untuk buta warna).
+CSS = """
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--page);color:var(--ink);
@@ -53,6 +63,9 @@ background:linear-gradient(135deg,#2563eb,#5b3fd6)}
 .iconbtn{display:flex;align-items:center;gap:6px;min-height:36px;padding:6px 12px;border-radius:999px;
 background:var(--surface);box-shadow:var(--shadow);color:var(--ink2);font-size:13px;font-weight:600}
 .iconbtn:hover{text-decoration:none;color:var(--ink)}
+.actions{display:flex;align-items:center;gap:8px}
+.iconbtn.square{width:36px;padding:0;justify-content:center}
+.to-light{display:none}
 .tabs{position:fixed;left:0;right:0;bottom:0;z-index:6;display:grid;grid-template-columns:repeat(5,1fr);
 background:var(--surface);border-top:1px solid var(--line);padding:6px 4px calc(6px + env(safe-area-inset-bottom))}
 .tabs a{display:flex;flex-direction:column;align-items:center;gap:2px;min-height:48px;color:var(--ink2);
@@ -232,6 +245,8 @@ _ICONS = {
     "check": '<rect x="4" y="4" width="16" height="16" rx="5"/><path d="M8.5 12.5l2.5 2.5 4.5-5.5"/>',
     "briefcase": '<rect x="3" y="8" width="18" height="12" rx="3"/><path d="M9 8V5h6v3M3 13h18"/>',
     "user": '<circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-3.500 4.500-5 8-5s6.500 1.500 8 5"/>',
+    "sun": '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M19 5l-1.5 1.5M6.5 17.5L5 19"/>',
+    "moon": '<path d="M20 14.5A8 8 0 019.5 4a8 8 0 1010.5 10.5z"/>',
     "refresh": '<path d="M20 12a8 8 0 11-2.4-5.7"/><path d="M20 4v5h-5"/>',
     "download": '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
     "phone": '<rect x="7" y="3" width="10" height="18" rx="3"/><path d="M11 17h2"/>',
@@ -263,15 +278,29 @@ def icon(name: str) -> str:
     return f'<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">{_ICONS[name]}</svg>'
 
 
-def document(title: str, body: str) -> str:
+# Pilihan tema: nilai di URL -> nilai atribut data-theme ("auto" = ikuti perangkat).
+THEMES = {"terang": "light", "gelap": "dark", "otomatis": "auto"}
+
+
+def _theme_color(theme: str) -> str:
+    colors = {"light": "#f3f5f9", "dark": "#0e1116"}
+    if theme in colors:
+        return f'<meta name="theme-color" content="{colors[theme]}">'
+    return "".join(
+        f'<meta name="theme-color" content="{color}" media="(prefers-color-scheme: {name})">'
+        for name, color in colors.items()
+    )
+
+
+def document(title: str, body: str, theme: str = "auto") -> str:
+    forced = f' data-theme="{theme}"' if theme in ("light", "dark") else ""
     return (
-        '<!doctype html><html lang="id"><head><meta charset="utf-8">'
+        f'<!doctype html><html lang="id"{forced}><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">'
         '<meta name="robots" content="noindex">'
-        '<meta name="theme-color" content="#f3f5f9" media="(prefers-color-scheme: light)">'
-        '<meta name="theme-color" content="#0e1116" media="(prefers-color-scheme: dark)">'
+        f"{_theme_color(theme)}"
         f'<link rel="icon" href="{_FAVICON}">'
-        f"<title>{escape(title)}</title><style>{CSS}</style></head><body>{body}</body></html>"
+        f"<title>{escape(title)}</title><style>{_THEMES}{CSS}</style></head><body>{body}</body></html>"
     )
 
 
@@ -279,16 +308,23 @@ def _brand() -> str:
     return f'<span class="brand"><span class="mark-logo">{icon("logo")}</span>Asisten</span>'
 
 
-def page(title: str, active: str, content: str, now: datetime) -> str:
+def page(title: str, active: str, content: str, now: datetime, theme: str = "auto") -> str:
     """Halaman bernavigasi untuk pengguna yang sudah masuk. Menu di bawah (HP) atau samping (layar lebar)."""
     links = []
     for key, label, href, symbol in NAV:
         current = ' aria-current="page"' if key == active else ""
         links.append(f'<a href="{href}"{current}><i>{icon(symbol)}</i>{escape(label)}</a>')
     local = now.astimezone(WIB)
+    switch = "".join(  # CSS menampilkan salah satu: yang berlawanan dengan tema yang sedang tampil
+        f'<a class="iconbtn square {cls}" href="/dashboard/tema/{mode}" aria-label="{label}" title="{label}">'
+        f"{icon(symbol)}</a>"
+        for cls, mode, label, symbol in (
+            ("to-light", "terang", "Ganti ke mode terang", "sun"), ("to-dark", "gelap", "Ganti ke mode gelap", "moon"))
+    )
     top = (
-        f'<header class="topbar"><div class="wrap">{_brand()}'
-        f'<a class="iconbtn" href="" title="Muat ulang untuk data terbaru">{icon("refresh")}Segarkan</a></div></header>'
+        f'<header class="topbar"><div class="wrap">{_brand()}<div class="actions">{switch}'
+        f'<a class="iconbtn" href="" title="Muat ulang untuk data terbaru">{icon("refresh")}Segarkan</a>'
+        "</div></div></header>"
     )
     footer = (
         f"<footer>Diperbarui {tgl(local.date())} {local:%H.%M} WIB · Hanya baca: ubah data lewat bot.</footer>"
@@ -297,14 +333,16 @@ def page(title: str, active: str, content: str, now: datetime) -> str:
         title,
         f'{top}<nav class="tabs" aria-label="Menu">{_brand()}{"".join(links)}</nav>'
         f'<main class="wrap">{content}{footer}</main>',
+        theme,
     )
 
 
-def auth_page(title: str, content: str) -> str:
+def auth_page(title: str, content: str, theme: str = "auto") -> str:
     """Halaman masuk (tanpa menu)."""
     return document(
         title,
         f'<main class="auth"><div class="mark-logo">{icon("logo")}</div><h1>Dashboard asisten</h1>{content}</main>',
+        theme,
     )
 
 

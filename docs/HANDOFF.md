@@ -542,6 +542,9 @@ Tes parsing wajib (fungsi kode): 25rb=25000; 20k=20000; 2,5jt=2500000; 1,8jt=180
   `card`, `tile`, `item`, `pill`, `columns`, ikon SVG inline). Menu di bawah berikon (HP) atau sidebar (>= 900 px), tombol
   "Segarkan", dua kolom di layar lebar, kartu "Ritme siklus" (waktu berjalan vs anggaran terpakai) dan sapaan di Beranda.
 - Halaman baru cukup memakai komponen itu; jangan menulis CSS per halaman.
+- Tema: bawaan mengikuti perangkat; tombol matahari/bulan di bar atas dan pilihan Terang/Gelap/Ikuti HP di halaman Akun
+  (`GET /dashboard/tema/<terang|gelap|otomatis>` menyimpan cookie `dash_theme` 1 tahun; tanpa login, hanya preferensi tampilan;
+  kembali ke halaman asal hanya bila Referer-nya halaman dashboard sendiri).
 
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits

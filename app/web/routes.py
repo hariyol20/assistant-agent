@@ -23,6 +23,7 @@ from app.web import auth, layout
 from app.web.modules import account, finance, home, jobs, tasks
 
 COOKIE = "dash_sid"
+THEME_COOKIE = "dash_theme"  # preferensi tampilan saja, bukan rahasia
 FAIL_DELAY_SECONDS = 1.0
 MAX_FORM_BYTES = 4096
 SECURITY_HEADERS = {
@@ -68,6 +69,11 @@ def _redirect(url: str) -> RedirectResponse:
     return RedirectResponse(url, status_code=303, headers=SECURITY_HEADERS)
 
 
+def _theme(request: Request) -> str:
+    value = request.cookies.get(THEME_COOKIE, "")
+    return value if value in ("light", "dark") else "auto"
+
+
 def _set_cookie(response: Response, token: str) -> None:
     response.set_cookie(
         COOKIE, token, max_age=int(auth.SESSION_TTL.total_seconds()), path="/dashboard",
@@ -79,7 +85,7 @@ def _clear_cookie(response: Response) -> None:
     response.delete_cookie(COOKIE, path="/dashboard", secure=True, httponly=True, samesite="lax")
 
 
-def login_page(settings: Settings, message: str = "", status: int = 401) -> HTMLResponse:
+def login_page(settings: Settings, message: str = "", status: int = 401, theme: str = "auto") -> HTMLResponse:
     body = f'<div class="notice" style="margin:0 0 14px">{escape(message)}</div>' if message else ""
     body += layout.card(
         "Masuk lewat bot", '<p>Buka chat bot di Telegram, ketik <b>dashboard</b>, lalu buka tautan yang dikirim.</p>',
@@ -90,7 +96,7 @@ def login_page(settings: Settings, message: str = "", status: int = 401) -> HTML
             '<form method="post" action="/dashboard/login">'
             '<input type="password" name="sandi" autocomplete="current-password" required maxlength="200" '
             'aria-label="Sandi" placeholder="Sandi dashboard"><button class="block">Masuk</button></form>', "lock")
-    return _html(layout.auth_page("Masuk", body), status)
+    return _html(layout.auth_page("Masuk", body, theme), status)
 
 
 def _error_page(settings: Settings, factory_provider: FactoryProvider, where: str, exc: Exception) -> HTMLResponse:
@@ -105,14 +111,15 @@ def authed(
 ) -> Response:
     """Jalankan `handle(session, now, hash_sesi)` bila cookie sah; selain itu halaman masuk (401)."""
     token = request.cookies.get(COOKIE)
+    theme = _theme(request)
     if not auth.valid_token_format(token):
-        return login_page(settings)
+        return login_page(settings, theme=theme)
     try:
         now = datetime.now(UTC)
         with factory_provider()() as s:
             found = auth.check_session(s, token, now)
             if found is None:
-                response: Response = login_page(settings, "Sesi sudah berakhir atau dicabut.")
+                response: Response = login_page(settings, "Sesi sudah berakhir atau dicabut.", theme=theme)
                 _clear_cookie(response)
                 return response
             row, refreshed = found
@@ -135,7 +142,7 @@ def authed(
 def home_page(request: Request, settings: Settings = Depends(get_settings),
               provider: FactoryProvider = Depends(get_session_factory)) -> Response:
     def handle(s: Session, now: datetime, _: str) -> Response:
-        return _html(layout.page("Beranda", "home", home.render(home.load(s, now)), now))
+        return _html(layout.page("Beranda", "home", home.render(home.load(s, now)), now, _theme(request)))
 
     return authed(request, settings, provider, "home", handle)
 
@@ -145,7 +152,7 @@ def finance_page(request: Request, c: str | None = None, settings: Settings = De
                  provider: FactoryProvider = Depends(get_session_factory)) -> Response:
     def handle(s: Session, now: datetime, _: str) -> Response:
         cycle_id = int(c) if c and c.isdigit() and len(c) <= 9 else None
-        return _html(layout.page("Keuangan", "finance", finance.render(finance.load(s, now, cycle_id)), now))
+        return _html(layout.page("Keuangan", "finance", finance.render(finance.load(s, now, cycle_id)), now, _theme(request)))
 
     return authed(request, settings, provider, "finance", handle)
 
@@ -154,7 +161,7 @@ def finance_page(request: Request, c: str | None = None, settings: Settings = De
 def tasks_page(request: Request, settings: Settings = Depends(get_settings),
                provider: FactoryProvider = Depends(get_session_factory)) -> Response:
     def handle(s: Session, now: datetime, _: str) -> Response:
-        return _html(layout.page("To-Do", "tasks", tasks.render(tasks.load(s, now)), now))
+        return _html(layout.page("To-Do", "tasks", tasks.render(tasks.load(s, now)), now, _theme(request)))
 
     return authed(request, settings, provider, "tasks", handle)
 
@@ -165,7 +172,7 @@ def jobs_page(request: Request, hari: str = "30", settings: Settings = Depends(g
     def handle(s: Session, now: datetime, _: str) -> Response:
         days = int(hari) if hari in ("0", "7", "30") else 30
         view = jobs.load(s, now, days, job_sources(settings))
-        return _html(layout.page("Lowongan", "jobs", jobs.render(view), now))
+        return _html(layout.page("Lowongan", "jobs", jobs.render(view), now, _theme(request)))
 
     return authed(request, settings, provider, "jobs", handle)
 
@@ -174,8 +181,9 @@ def jobs_page(request: Request, hari: str = "30", settings: Settings = Depends(g
 def account_page(request: Request, settings: Settings = Depends(get_settings),
                  provider: FactoryProvider = Depends(get_session_factory)) -> Response:
     def handle(s: Session, now: datetime, current: str) -> Response:
-        return _html(layout.page("Ekspor & perangkat", "account",
-                                 account.render(account.load(s, now, current)), now))
+        theme = _theme(request)
+        body = account.render(account.load(s, now, current), theme)
+        return _html(layout.page("Akun", "account", body, now, theme))
 
     return authed(request, settings, provider, "account", handle)
 
@@ -190,7 +198,7 @@ def export_csv(request: Request, modul: str = "finance", cakupan: str = "cycle",
         result = build_export(s, ExportRequest(modul, cakupan, dihapus == "1"), now)
         if isinstance(result, str):
             body = f'<h1>Ekspor</h1><p>{escape(result)}</p><a href="/dashboard/akun">Kembali</a>'
-            return _html(layout.page("Ekspor", "account", body, now))
+            return _html(layout.page("Ekspor", "account", body, now, _theme(request)))
         return Response(result.data, media_type="text/csv; charset=utf-8", headers={
             **SECURITY_HEADERS, "Content-Disposition": f'attachment; filename="{result.filename}"'})
 
@@ -238,12 +246,40 @@ def logout(request: Request, settings: Settings = Depends(get_settings),
     return authed(request, settings, provider, "logout", handle)
 
 
+# --- tampilan -----------------------------------------------------------------------
+
+
+def _back_to(request: Request) -> str:
+    """Halaman asal (dari Referer) bila memang halaman dashboard di situs ini; selain itu Beranda."""
+    parts = urlsplit(request.headers.get("referer", ""))
+    path = parts.path
+    ours = parts.netloc == request.headers.get("host") and (path == "/dashboard" or path.startswith("/dashboard/"))
+    if not ours or path.startswith("/dashboard/tema"):
+        return "/dashboard"
+    return f"{path}?{parts.query}" if parts.query else path
+
+
+@router.get("/tema/{mode}")
+def set_theme(mode: str, request: Request) -> Response:
+    """Simpan pilihan tema di cookie. Tanpa login: hanya preferensi tampilan, tidak membaca data."""
+    theme = layout.THEMES.get(mode)
+    if theme is None:
+        raise HTTPException(status_code=404)
+    response = _redirect(_back_to(request))
+    if theme == "auto":
+        response.delete_cookie(THEME_COOKIE, path="/dashboard", secure=True, httponly=True, samesite="lax")
+    else:
+        response.set_cookie(THEME_COOKIE, theme, max_age=365 * 24 * 3600, path="/dashboard",
+                            secure=True, httponly=True, samesite="lax")
+    return response
+
+
 # --- masuk --------------------------------------------------------------------------
 
 
 @router.get("/login")
-def login_form(settings: Settings = Depends(get_settings)) -> Response:
-    return login_page(settings, status=200)
+def login_form(request: Request, settings: Settings = Depends(get_settings)) -> Response:
+    return login_page(settings, status=200, theme=_theme(request))
 
 
 @router.post("/login", dependencies=[Depends(same_origin)])
@@ -279,7 +315,7 @@ _BAD_LINK = "Tautan sudah dipakai atau kedaluwarsa. Minta yang baru di bot: keti
 
 
 @router.get("/masuk/{token}")
-def link_confirm(token: str, settings: Settings = Depends(get_settings)) -> Response:
+def link_confirm(token: str, request: Request, settings: Settings = Depends(get_settings)) -> Response:
     """Hanya menampilkan tombol (TIDAK memakai tautan), supaya pratinjau Telegram tidak menghabiskannya."""
     if not auth.valid_token_format(token):
         return login_page(settings, _BAD_LINK, status=404)
@@ -287,7 +323,7 @@ def link_confirm(token: str, settings: Settings = Depends(get_settings)) -> Resp
         "Konfirmasi masuk",
         f'<form method="post" action="/dashboard/masuk/{token}"><button class="block">Buka dashboard</button></form>'
         '<p class="muted small">Perangkat ini akan diingat 30 hari.</p>', "lock")
-    return _html(layout.auth_page("Masuk", body))
+    return _html(layout.auth_page("Masuk", body, _theme(request)))
 
 
 @router.post("/masuk/{token}", dependencies=[Depends(same_origin)])

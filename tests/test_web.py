@@ -58,7 +58,7 @@ def sign_in(web, session_factory) -> None:
 
 def test_semua_rute_data_menolak_tanpa_sesi(web, session_factory):
     seed(session_factory)
-    open_paths = {"/dashboard/login", "/dashboard/masuk/{token}"}
+    open_paths = {"/dashboard/login", "/dashboard/masuk/{token}", "/dashboard/tema/{mode}"}
     checked = 0
     for route in routes.router.routes:
         if route.path in open_paths:
@@ -214,6 +214,42 @@ def test_error_halaman_dicatat(web, session_factory, monkeypatch):
     assert response.status_code == 500 and "query gagal" not in response.text
     with session_factory() as s:
         assert s.scalars(select(ErrorLog.where_)).all() == ["web:home"]
+
+
+# --- tema ---------------------------------------------------------------------------
+
+def test_ganti_tema_terang_gelap_dan_otomatis(web, session_factory):
+    sign_in(web, session_factory)
+    page = web.get("/dashboard")
+    assert '<html lang="id">' in page.text  # bawaan: ikuti perangkat
+    assert "/dashboard/tema/terang" in page.text and "/dashboard/tema/gelap" in page.text
+
+    back = {"Referer": "https://testserver/dashboard/lowongan?hari=7"}
+    response = web.get("/dashboard/tema/terang", headers=back, follow_redirects=False)
+    assert response.status_code == 303 and response.headers["location"] == "/dashboard/lowongan?hari=7"
+    cookie = response.headers["set-cookie"].lower()
+    assert "dash_theme=light" in cookie and "path=/dashboard" in cookie and "secure" in cookie
+    for path in ("/dashboard", "/dashboard/keuangan", "/dashboard/tugas", "/dashboard/lowongan", "/dashboard/akun",
+                 "/dashboard/login"):
+        assert '<html lang="id" data-theme="light">' in web.get(path).text, path
+
+    web.get("/dashboard/tema/gelap")
+    assert 'data-theme="dark"' in web.get("/dashboard").text
+    web.get("/dashboard/tema/otomatis")
+    assert '<html lang="id">' in web.get("/dashboard").text
+
+
+@pytest.mark.parametrize("referer", [
+    "https://evil.example/dashboard", "https://testserver//evil.example", "https://testserver/dashboardx",
+    "https://testserver/dashboard/tema/gelap", "",
+])
+def test_ganti_tema_tidak_mengalihkan_ke_luar(web, referer):
+    response = web.get("/dashboard/tema/gelap", headers={"Referer": referer}, follow_redirects=False)
+    assert response.status_code == 303 and response.headers["location"] == "/dashboard"
+
+
+def test_tema_tak_dikenal(web):
+    assert web.get("/dashboard/tema/ungu").status_code == 404
 
 
 # --- masuk dengan sandi -------------------------------------------------------------

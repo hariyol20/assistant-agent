@@ -47,7 +47,16 @@ def _download(module: str, label: str) -> str:
             f'<button class="ghost block">{icon("download")}{escape(label)}</button></form>')
 
 
-def render(devices: list[Device]) -> str:
+def _theme_card(theme: str) -> str:
+    links = "".join(
+        f'<a href="/dashboard/tema/{mode}"{" aria-current=\"true\"" if value == theme else ""}>{label}</a>'
+        for mode, value, label in (
+            ("terang", "light", "Terang"), ("gelap", "dark", "Gelap"), ("otomatis", "auto", "Ikuti HP"))
+    )
+    return card("Tampilan", f'<div class="chips">{links}</div>', "sun")
+
+
+def render(devices: list[Device], theme: str = "auto") -> str:
     rows = []
     for d in devices:
         action = pill("perangkat ini", "good") if d.is_this else (
@@ -69,5 +78,5 @@ def render(devices: list[Device]) -> str:
         '<form method="post" action="/dashboard/akun/keluar-semua" style="margin-top:8px">'
         '<button class="danger block">Keluar dari semua perangkat</button></form>'
     )
-    return heading("Ekspor & perangkat") + columns(
-        card("Perangkat yang masuk", sessions, "lock"), card("Unduh data", exports, "download"))
+    return heading("Akun") + columns(
+        _theme_card(theme) + card("Perangkat yang masuk", sessions, "lock"), card("Unduh data", exports, "download"))
