@@ -146,14 +146,19 @@ def test_item_baris_baru_dan_filler():
     ("desc", "cat"),
     [
         ("Makan siang", "Makan & Minum"),
-        ("Kopi", "Makan & Minum"),
-        ("Parkir", "Transport"),
-        ("Grab ke kantor", "Transport"),
-        ("Token listrik", "Listrik"),
+        ("Kopi", "Lain-lain"),
+        ("Parkir", "Lain-lain"),
+        ("Grab ke kantor", "Lain-lain"),
+        ("Token listrik", "Lain-lain"),
         ("Nabung", "Tabungan"),
         ("Bayar kos", "Kos & Tempat Tinggal"),
-        ("Tiket nonton", "Hiburan & Sosial"),
-        ("Pulsa", "Pulsa & Internet"),
+        ("Tiket nonton", "Lain-lain"),
+        ("Jajan makanan", "Lain-lain"),
+        ("Dimsum", "Lain-lain"),
+        ("Skincare", "Lain-lain"),
+        ("Galon", "Makan & Minum"),
+        ("Deposit kosan", "Kos & Tempat Tinggal"),
+        ("Pulsa", "Lain-lain"),
         ("Sesuatu aneh", None),
     ],
 )
@@ -179,3 +184,26 @@ def test_ya_tidak(text, ans):
 
 def test_undo():
     assert is_undo("undo") and is_undo("Undo!") and not is_undo("undo kopi tadi dong please")
+
+
+# --- gaji & tahun -------------------------------------------------------------------
+
+def test_gaji_adalah_pemasukan_dasar():
+    assert looks_like_base_income("gaji masuk 5.729.000")
+    assert looks_like_base_income("gajian 5729000")
+    assert not looks_like_base_income("bonus gaji 500rb")
+    assert not looks_like_base_income("thr cair 1jt")
+
+
+@pytest.mark.parametrize(
+    ("text", "values"),
+    [
+        ("20 November 2026 bayar deposit kosan 300rb", [300_000]),
+        ("deposit 20 desember 2026", []),
+        ("tahun 2026", []),
+        ("2026-11-20", []),
+        ("parkir 2000", [2_000]),  # angka 2000 biasa tetap nominal
+    ],
+)
+def test_tahun_bukan_nominal(text, values):
+    assert [t.value for t in find_amounts(text)] == values

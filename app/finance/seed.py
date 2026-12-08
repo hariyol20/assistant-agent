@@ -1,23 +1,17 @@
-"""Data awal keuangan (HANDOFF bagian 3-4). Migrasi 0002 memuat salinan literal
-angka ini; tests/test_seed.py memastikan keduanya tetap sama."""
+"""Data awal keuangan (HANDOFF bagian 3-4, direvisi 3b). Migrasi 0008 (kategori), 0002
+(settings), dan 0004 (tagihan) memuat salinan literalnya; tests/test_seed.py menjaganya sama."""
 
 from sqlalchemy import insert
 from sqlalchemy.orm import Session
 
 # (nama, anggaran per siklus, kind, masuk jatah harian?)
-# Total = 5.729.000. Fleksibel (masuk jatah harian) = 2.110.000.
+# Empat pos (keputusan pengguna 8 Des 2026, HANDOFF bagian 3b): selain Kos, Makan, dan
+# Tabungan semuanya Lain-lain. Total = 5.729.000. Jatah harian: Makan + Lain-lain = 2.179.000.
 DEFAULT_CATEGORIES: list[tuple[str, int, str, bool]] = [
     ("Kos & Tempat Tinggal", 1_550_000, "fixed", False),
     ("Makan & Minum", 1_500_000, "variable", True),
-    ("Tabungan", 1_800_000, "saving", False),
-    ("Kebutuhan Harian", 220_000, "variable", True),
-    ("Transport", 130_000, "variable", True),
-    ("Pulsa & Internet", 100_000, "variable", True),
-    ("Hiburan & Sosial", 80_000, "variable", True),
-    ("Kesehatan", 40_000, "variable", True),
-    ("Karier & Belajar", 40_000, "variable", True),
-    ("Cadangan", 119_000, "variable", False),
-    ("Listrik", 150_000, "variable", False),
+    ("Tabungan", 2_000_000, "saving", False),
+    ("Lain-lain", 679_000, "variable", True),
 ]
 
 DEFAULT_SETTINGS: dict[str, str] = {

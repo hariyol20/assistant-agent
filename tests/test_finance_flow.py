@@ -37,7 +37,7 @@ def test_banyak_transaksi_satu_pesan(talk, session_factory):
     assert [(t.description, int(t.amount)) for t in txs] == [
         ("Makan siang", 25_000), ("Kopi", 18_000), ("Parkir", 2_000)
     ]
-    assert [cat_of(session_factory, t) for t in txs] == ["Makan & Minum", "Makan & Minum", "Transport"]
+    assert [cat_of(session_factory, t) for t in txs] == ["Makan & Minum", "Lain-lain", "Lain-lain"]
     assert all(t.tx_date == date(2026, 12, 17) and t.type == "expense" for t in txs)
     assert "✅ Tercatat (Kam, 17 Des)" in reply
     assert "Pengeluaran hari ini: Rp45.000" in reply
@@ -90,10 +90,10 @@ def test_kiriman_memulai_siklus_setelah_ya(talk, session_factory):
     [cycle] = cycles(session_factory)
     assert cycle.start_date == date(2026, 12, 17) and cycle.end_date is None
     assert "17 Des – Sab, 16 Jan (31 hari)" in reply
-    assert "Jatah harian fleksibel: ~Rp68.100/hari (makan ~Rp48.400/hari)" in reply
+    assert "Jatah harian fleksibel: ~Rp70.300/hari (makan ~Rp48.400/hari)" in reply
     with session_factory() as s:
         snap = {r.category_id: int(r.amount) for r in s.scalars(select(CycleBudget))}
-    assert len(snap) == 11 and sum(snap.values()) == 5_729_000
+    assert len(snap) == 4 and sum(snap.values()) == 5_729_000
 
 
 def test_kiriman_catat_aja_tanpa_siklus(talk, session_factory):
@@ -140,26 +140,26 @@ def test_sisa_jatah_harian(talk, session_factory):
     talk("makan siang 25rb, kopi 18k, parkir 2000")
     reply = talk("sisa jatah harian berapa?")
     assert "hari ke-1/31 (sisa 31 hari)" in reply
-    # 2.110.000 / 31 = 68.064 -> Rp68.100; sisa 68.064 - 45.000 = 23.064 -> Rp23.100
-    assert "Jatah fleksibel hari ini: Rp68.100 · terpakai Rp45.000 · sisa Rp23.100" in reply
-    # Makan: 1.500.000 / 31 = 48.387; terpakai 43.000 -> sisa 5.387
-    assert "Makan hari ini: jatah Rp48.400 · terpakai Rp43.000 · sisa Rp5.400" in reply
+    # 2.179.000 / 31 = 70.290 -> Rp70.300; sisa 70.290 - 45.000 = 25.290 -> Rp25.300
+    assert "Jatah fleksibel hari ini: Rp70.300 · terpakai Rp45.000 · sisa Rp25.300" in reply
+    # Makan: 1.500.000 / 31 = 48.387; terpakai 25.000 (kopi = jajan) -> sisa 23.387
+    assert "Makan hari ini: jatah Rp48.400 · terpakai Rp25.000 · sisa Rp23.400" in reply
 
     # Hari berikutnya: sisa anggaran dibagi sisa hari (30), bukan 30 tetap dari awal.
     talk.now = datetime(2026, 12, 18, 3, 0, tzinfo=UTC)
     reply = talk("sisa jatah harian berapa?")
     assert "hari ke-2/31 (sisa 30 hari)" in reply
-    assert "Jatah fleksibel hari ini: Rp68.800" in reply  # (2.110.000 - 45.000) / 30 = 68.833
+    assert "Jatah fleksibel hari ini: Rp71.100" in reply  # (2.179.000 - 45.000) / 30 = 71.133
 
 
-def test_tabungan_dan_listrik_tidak_masuk_jatah(talk, session_factory):
+def test_tabungan_dan_kos_tidak_masuk_jatah(talk, session_factory):
     talk("kiriman masuk 5.729.000")
     talk("ya")
-    talk("nabung 1,8jt")
-    talk("token listrik 150rb")
+    talk("nabung 2jt")
+    talk("bayar kos 1.550.000")
     reply = talk("sisa jatah harian berapa?")
-    assert "Jatah fleksibel hari ini: Rp68.100 · terpakai Rp0" in reply
-    assert "💰 Tabungan Rp1.800.000" in reply
+    assert "Jatah fleksibel hari ini: Rp70.300 · terpakai Rp0" in reply
+    assert "💰 Tabungan Rp2.000.000 (target Rp2.000.000)" in reply
 
 
 def test_status_tanpa_siklus(talk):
@@ -175,26 +175,26 @@ def test_rekap_paling_banyak_habis_buat_apa(talk):
     reply = talk("bulan ini paling banyak habis buat apa?")
     lines = reply.splitlines()
     assert lines[0] == "📊 Siklus ini (17 Des – hari ini): pengeluaran Rp45.000"
-    assert lines[1] == "1. Makan & Minum: Rp43.000 (96%)"
-    assert lines[2] == "2. Transport: Rp2.000 (4%)"
+    assert lines[1] == "1. Makan & Minum: Rp25.000 (56%)"
+    assert lines[2] == "2. Lain-lain: Rp20.000 (44%)"
     assert "Kos & Tempat Tinggal Rp1.550.000" in lines[-1]  # kos terpisah
 
 
 def test_set_budget_dan_undo(talk, session_factory):
     talk("kiriman masuk 5.729.000")
     talk("ya")
-    reply = talk("anggaran transport jadi 150rb")
-    assert "Rp130.000 → Rp150.000" in reply
+    reply = talk("anggaran lain-lain jadi 700rb")
+    assert "Rp679.000 → Rp700.000" in reply
     with session_factory() as s:
-        cat = s.scalar(select(Category).where(Category.name == "Transport"))
-        assert int(cat.monthly_budget) == 150_000
+        cat = s.scalar(select(Category).where(Category.name == "Lain-lain"))
+        assert int(cat.monthly_budget) == 700_000
         cb = s.scalar(select(CycleBudget).where(CycleBudget.category_id == cat.id))
-        assert int(cb.amount) == 150_000
+        assert int(cb.amount) == 700_000
     talk("undo")
     with session_factory() as s:
-        cat = s.scalar(select(Category).where(Category.name == "Transport"))
+        cat = s.scalar(select(Category).where(Category.name == "Lain-lain"))
         cb = s.scalar(select(CycleBudget).where(CycleBudget.category_id == cat.id))
-        assert int(cat.monthly_budget) == 130_000 and int(cb.amount) == 130_000
+        assert int(cat.monthly_budget) == 679_000 and int(cb.amount) == 679_000
 
 
 # --- konfirmasi & klarifikasi -------------------------------------------------------
@@ -236,7 +236,7 @@ def test_ya_tanpa_pertanyaan(talk):
 
 def test_pemasukan_tambahan_ditanya_alokasi(talk, session_factory):
     reply = talk("dapet fee 500rb")
-    assert "tabungan, cadangan, atau jatah biasa" in reply
+    assert "tabungan atau jatah biasa" in reply
     talk("tabungan")
     [tx] = live_tx(session_factory)
     assert (tx.type, tx.income_kind, tx.extra_alloc) == ("income", "extra", "saving")
@@ -254,13 +254,13 @@ def test_action_log_dicatat(talk, session_factory):
 def test_llm_tool_call_dipakai(talk_llm, fake_llm, session_factory):
     fake_llm.push_calls(("add_transactions", {"items": [
         {"description": "Makan siang", "amount_text": "25rb", "category": "Makan & Minum", "type": "expense"},
-        {"description": "Ojol", "amount_text": "18k", "category": "Transport", "type": "expense",
+        {"description": "Ojol", "amount_text": "18k", "category": "Lain-lain", "type": "expense",
          "date_text": "tadi"},
     ]}))
     talk_llm("tadi makan siang 25rb terus ojol 18k")
     txs = live_tx(session_factory)
     assert [(t.description, int(t.amount)) for t in txs] == [("Makan siang", 25_000), ("Ojol", 18_000)]
-    assert cat_of(session_factory, txs[1]) == "Transport"
+    assert cat_of(session_factory, txs[1]) == "Lain-lain"
 
 
 def test_llm_nominal_karangan_ditolak(talk_llm, fake_llm, session_factory):
@@ -302,3 +302,40 @@ def test_llm_gagal_pakai_pola_kode_dan_catat_error(talk_llm, fake_llm, session_f
 def test_llm_kategori_kosong_dianggap_semua(talk_llm, fake_llm):
     fake_llm.push_calls(("get_budget_status", {"category": ""}))
     assert "Belum ada siklus berjalan" in talk_llm("sisa jatah harian berapa?")
+
+
+# --- 4 pos (HANDOFF 3b) -------------------------------------------------------------
+
+def test_gaji_memulai_siklus(talk, session_factory):
+    assert "Mulai siklus baru hari ini?" in talk("gaji masuk 5.729.000")
+    reply = talk("ya")
+    assert "Tabungan Rp2.000.000 · Lain-lain Rp679.000" in reply and 'catat "nabung 2jt"' in reply
+    [cycle] = cycles(session_factory)
+    assert int(cycle.savings_target_min) == int(cycle.savings_target_ideal) == 2_000_000
+
+
+def test_sebelum_gaji_status_menyebut_rencana(talk):
+    talk.now = datetime(2026, 12, 8, 3, 0, tzinfo=UTC)
+    reply = talk("sisa jatah harian berapa?")
+    assert "Belum ada siklus berjalan" in reply and "Kam, 17 Des" in reply and "Lain-lain Rp679.000" in reply
+
+
+def test_lain_lain_lewat_ditutup_tabungan(talk):
+    talk("gaji masuk 5.729.000")
+    talk("ya")
+    reply = talk("servis motor 1jt")  # 1.000.000 - 679.000 = 321.000 dari tabungan
+    assert "🪣 Lain-lain lewat Rp321.000 siklus ini → diambil dari tabungan" in reply
+    assert "sisa tabungan siklus ini Rp1.679.000" in reply
+    # Jatah makan tidak ikut terpotong oleh bagian yang ditutup tabungan.
+    talk.now = datetime(2026, 12, 18, 3, 0, tzinfo=UTC)
+    reply = talk("sisa jatah harian berapa?")
+    assert "Jatah fleksibel hari ini: Rp50.000" in reply  # (2.179.000 - 679.000) / 30
+    assert "🍚 Makan hari ini: jatah Rp50.000" in reply
+
+
+def test_llm_jajan_tetap_lain_lain(talk_llm, fake_llm, session_factory):
+    fake_llm.push_calls(("add_transactions", {"items": [
+        {"description": "Kopi", "amount_text": "18k", "category": "Makan & Minum", "type": "expense"},
+    ]}))
+    talk_llm("kopi 18k")
+    assert cat_of(session_factory, live_tx(session_factory)[0]) == "Lain-lain"

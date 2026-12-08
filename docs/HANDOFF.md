@@ -53,6 +53,21 @@ Peringatan: kategori 80% dan 100%, atau laju lebih cepat dari porsi hari berjala
 Kategori awal: Kos & Tempat Tinggal (fixed), Makan & Minum, Tabungan (saving), Kebutuhan Harian,
 Transport, Pulsa & Internet, Hiburan & Sosial, Kesehatan, Karier & Belajar, Cadangan, Listrik.
 
+## 3b. REVISI 8 Des 2026 (permintaan pengguna) — menggantikan alokasi dan kategori di bagian 3
+Pemasukan adalah **gaji** Rp5.729.000 (gaji pertama 17 Des 2026). Siklus pertama mulai 17 Des;
+sebelum itu tidak ada siklus berjalan. Siklus tetap dimulai saat gaji dicatat ("gaji masuk
+5.729.000" lalu "ya"), bukan otomatis.
+Empat pos saja: Kos 1.550.000 (fixed, jatuh tempo tgl 20) | Makan & Minum 1.500.000 |
+Tabungan 2.000.000 (target; min = ideal) | Lain-lain 679.000.
+- Makan & Minum = makan utama. Jajan/kopi/boba/cemilan, transport, listrik, sabun, skincare, dan
+  semua selain Kos/Makan/Tabungan = Lain-lain (kode menang atas pilihan LLM untuk kata-kata ini).
+- Jatah harian = (Makan + Lain-lain) / sisa hari. Contoh 17 Des (31 hari): ~Rp70.300, makan ~Rp48.400.
+- Lain-lain yang lewat anggaran diambil dari tabungan: ditampilkan di balasan, status, laporan siklus,
+  dan dashboard, dan tidak mengurangi jatah makan.
+- Data coba-coba sebelum 8 Des (siklus tes 3 Des beserta transaksinya) dihapus (soft delete).
+Migrasi `0008_four_categories`. Angka bagian 3 dan 11-11j yang menyebut 11 kategori, "kiriman",
+tabungan 1.800.000, atau Listrik/Cadangan adalah riwayat.
+
 ## 4. Skema database (Postgres). Dasar: skema di PRD v0.3 bagian 11. Perubahan:
 ```sql
 -- v0.4

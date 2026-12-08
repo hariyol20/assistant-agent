@@ -11,7 +11,7 @@ from app.models import BudgetCycle, Category, CycleBudget, Transaction
 from .conftest import DEFAULT_NOW
 
 TODAY = date(2026, 12, 20)  # hari ke-4 siklus 17 Des
-VAR_BUDGET = 2_379_000
+VAR_BUDGET = 2_179_000
 
 
 def seed(session_factory) -> tuple[int, int]:
@@ -32,12 +32,12 @@ def seed(session_factory) -> tuple[int, int]:
 
         s.add_all([
             tx(date(2026, 11, 17), 30_000, "Makan & Minum"),
-            tx(date(2026, 11, 20), 10_000, "Transport"),
+            tx(date(2026, 11, 20), 10_000, "Lain-lain"),
             tx(date(2026, 11, 21), 99_000, "Makan & Minum"),  # sesudah "hari yang sama"
             tx(date(2026, 12, 1), 1_550_000, "Kos & Tempat Tinggal"),
             tx(date(2026, 12, 17), 25_000, "Makan & Minum"),
             tx(date(2026, 12, 19), 40_000, "Makan & Minum"),
-            tx(date(2026, 12, 19), 15_000, "Transport"),
+            tx(date(2026, 12, 19), 15_000, "Lain-lain"),
             tx(date(2026, 12, 20), 1_550_000, "Kos & Tempat Tinggal"),
             tx(date(2026, 12, 18), 1_800_000, "Tabungan"),
             tx(date(2026, 12, 18), 5_000, "Makan & Minum", deleted_at=DEFAULT_NOW),
@@ -63,7 +63,7 @@ def test_siklus_berjalan(session_factory):
     assert d.var_spent == 80_000 and d.var_budget == VAR_BUDGET
     rows = {c.name: c for c in d.categories}
     assert (rows["Makan & Minum"].spent, rows["Makan & Minum"].previous) == (65_000, 30_000)
-    assert (rows["Transport"].spent, rows["Transport"].previous) == (15_000, 10_000)
+    assert (rows["Lain-lain"].spent, rows["Lain-lain"].previous) == (15_000, 10_000)
     assert "Kos & Tempat Tinggal" not in rows and "Tabungan" not in rows
     assert d.categories[0].name == "Makan & Minum"  # terbesar dulu
     assert len(d.daily) == 31

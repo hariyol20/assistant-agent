@@ -83,7 +83,7 @@ class Category(Base):
     name: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
     monthly_budget: Mapped[Decimal] = mapped_column(Numeric, nullable=False, server_default="0")
     kind: Mapped[str] = mapped_column(Text, nullable=False, server_default="variable")  # fixed | variable | saving
-    # Masuk hitungan jatah harian? (Kos, Tabungan, Listrik, Cadangan: tidak.)
+    # Masuk hitungan jatah harian? (Makan dan Lain-lain; Kos dan Tabungan tidak.)
     in_daily_allowance: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=true())
 
 
@@ -94,7 +94,7 @@ class BudgetCycle(Base):
     start_date: Mapped[date] = mapped_column(Date, nullable=False)
     end_date: Mapped[date | None] = mapped_column(Date)  # null = siklus berjalan
     income_amount: Mapped[Decimal] = mapped_column(Numeric, server_default="5729000")
-    savings_target_min: Mapped[Decimal] = mapped_column(Numeric, server_default="1800000")
+    savings_target_min: Mapped[Decimal] = mapped_column(Numeric, server_default="2000000")
     savings_target_ideal: Mapped[Decimal] = mapped_column(Numeric, server_default="2000000")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

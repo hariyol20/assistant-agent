@@ -28,7 +28,8 @@ EXAMPLES = [
     ("undo", "undo_last"),
     ("sisa jatah harian berapa?", "get_budget_status"),
     ("bulan ini paling banyak habis buat apa?", "get_spending_summary"),
-    ("kiriman masuk 5.729.000", "add_transactions"),
+    ("gaji masuk 5.729.000", "add_transactions"),
+    ("jajan boba 22rb sama beli skincare 80rb", "add_transactions"),
     ("kemarin token listrik 100rb", "add_transactions"),
     ("halo", None),
     # Sprint 2: to-do & jadwal

@@ -91,6 +91,7 @@ class FinanceData:
     saving_spent: int
     saving_min: int
     saving_ideal: int
+    saving_used: int = 0  # kelebihan Lain-lain yang ditutup dari tabungan
     today: TodayFigures | None = None
     bills: list[str] = field(default_factory=list)
     top: list[TxRow] = field(default_factory=list)
@@ -229,6 +230,13 @@ def finance_data(s: Session, cycles: list[BudgetCycle], cycle: BudgetCycle, toda
         saving_spent=sum(a for cid, a in spent.items() if cats[cid].kind == "saving"),
         saving_min=cycle_target(cycle, "min"), saving_ideal=cycle_target(cycle, "ideal"),
     )
+    lain = next((i for i, c in cats.items() if c.name == "Lain-lain"), None)
+    if lain is not None and lain in budget:
+        spend_extra = int(s.scalar(select(func.coalesce(func.sum(Transaction.amount), 0)).where(
+            Transaction.type == "income", Transaction.extra_alloc == "spend",
+            Transaction.deleted_at.is_(None), in_cycle,
+        )))
+        data.saving_used = max(0, spent.get(lain, 0) - budget[lain] - spend_extra)
     if is_current:
         data.today = today_figures(s, cycle, today)
         data.bills = bill_lines(s, today)

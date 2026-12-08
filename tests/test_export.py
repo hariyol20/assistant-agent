@@ -33,7 +33,7 @@ def seed_finance(session_factory) -> None:
     with session_factory() as s:
         s.add(BudgetCycle(start_date=date(2026, 11, 17), end_date=date(2026, 12, 16)))
         s.add(BudgetCycle(start_date=date(2026, 12, 17)))
-        makan, trans, kos = cat_id(s, "Makan & Minum"), cat_id(s, "Transport"), cat_id(s, "Kos & Tempat Tinggal")
+        makan, trans, kos = cat_id(s, "Makan & Minum"), cat_id(s, "Lain-lain"), cat_id(s, "Kos & Tempat Tinggal")
         s.add_all([
             Transaction(type="expense", amount=25_000, category_id=makan, description="Makan siang",
                         tx_date=date(2026, 12, 16)),  # batas akhir siklus lalu
@@ -167,7 +167,7 @@ def test_dicatat_wib(session_factory):
 
 def test_tanpa_siklus_berjalan_jatuh_ke_semua(session_factory):
     with session_factory() as s:
-        s.add(Transaction(type="expense", amount=5_000, category_id=cat_id(s, "Transport"), description="Ojek",
+        s.add(Transaction(type="expense", amount=5_000, category_id=cat_id(s, "Lain-lain"), description="Ojek",
                           tx_date=date(2026, 12, 1)))
         s.commit()
         f = build_export(s, ExportRequest("finance"), NOW)

@@ -82,7 +82,7 @@ HELP = (
     '• catat uang: "makan siang 25rb, kopi 18k, parkir 2000"\n'
     '• koreksi: "yang kopi tadi salah, harusnya 15rb" atau "undo"\n'
     '• cek: "sisa jatah harian berapa?", "bulan ini paling banyak habis buat apa?"\n'
-    '• anggaran/siklus: "anggaran transport jadi 150rb", "kiriman masuk 5.729.000"\n'
+    '• anggaran/siklus: "anggaran lain-lain jadi 700rb", "gaji masuk 5.729.000"\n'
     '• tagihan kos: "bayar kos 1.550.000" (otomatis lunas), "kos udah dibayar belum?"\n'
     '• dashboard web: "dashboard" (tautan masuk), "keluar semua dashboard"\n'
     '• ekspor: "ekspor csv","ekspor csv siklus lalu", "ekspor csv semua", "ekspor csv termasuk dihapus", '
@@ -127,9 +127,9 @@ Keuangan:
 - amount_text: salin nominal PERSIS seperti ditulis pengguna ("25rb", "18k", "5.729.000").
 - date_text: salin ungkapan tanggal persis ("kemarin", "tadi", "tgl 5"); kosongkan jika tidak ada.
 - Satu pesan bisa berisi banyak transaksi: masukkan semuanya ke SATU panggilan add_transactions.
-- Kategori pilih dari daftar. Nabung = Tabungan. Token listrik = Listrik. Bayar kos = Kos & Tempat Tinggal.
+- Kategori pilih dari daftar. Nabung = Tabungan. Bayar kos = Kos & Tempat Tinggal. Jajan/kopi dan lainnya = Lain-lain.
 - "kos udah dibayar belum?"/"tagihan kos kapan?" = get_budget_status category Kos & Tempat Tinggal.
-- "kiriman"/"uang bulanan" = type income, income_kind base. Pemasukan lain (fee, bonus, hadiah uang) = income_kind extra.
+- "gaji"/"gajian"/"kiriman" = type income, income_kind base. Pemasukan lain (fee, bonus, hadiah uang) = income_kind extra.
 - Pertanyaan "bulan ini"/"siklus ini" = period this_cycle.
 - Koreksi ("yang kopi tadi salah, harusnya 15rb") = edit_transaction, target = kata kunci ("kopi").
 - Pesan bukan soal to-do atau keuangan: balas teks singkat tanpa tool.
@@ -143,7 +143,7 @@ _ITEM_SCHEMA = {
         "category": _OPTIONAL_CATEGORY,
         "date_text": {"type": "string", "description": "Ungkapan tanggal persis dari pesan; hilangkan bila tidak ada"},
         "type": {"type": "string", "enum": ["expense", "income"]},
-        "income_kind": {"type": "string", "description": "Untuk income: base (kiriman) atau extra"},
+        "income_kind": {"type": "string", "description": "Untuk income: base (gaji) atau extra"},
     },
     "required": ["description", "amount_text", "type"],
 }
@@ -403,7 +403,10 @@ def drafts_from_items(s: Session, items: list[Any], message: str, today: date) -
             drafts.append(Draft("income", amount, desc, None, tx_date, kind if kind in ("base", "extra") else "extra"))
         else:
             cat = resolve_category(s, raw.get("category"))
-            name = cat.name if cat else (guess_category(desc) or DEFAULT_CATEGORY)
+            guessed = guess_category(desc)
+            # Aturan pengguna (jajan dkk = Lain-lain) menang atas pilihan LLM.
+            name = guessed if guessed == DEFAULT_CATEGORY or cat is None else cat.name
+            name = name or DEFAULT_CATEGORY
             drafts.append(Draft("expense", amount, desc, name, tx_date))
     with_amount = sum(1 for d in drafts if d.amount is not None)
     if drafts and with_amount < len(find_amounts(message)):

@@ -279,7 +279,7 @@ def queue_income_check(s: Session, now: datetime) -> None:
     if recent:
         return
     base = setting_int(s, "base_income", 5_729_000)
-    body = (f"💸 Uang kiriman sudah masuk? Kalau sudah, catat \"kiriman masuk {rp(base).replace('Rp', '')}\" "
+    body = (f"💸 Gaji sudah masuk? Kalau sudah, catat \"gaji masuk {rp(base).replace('Rp', '')}\" "
             "ya, nanti kutanya mau mulai siklus baru.")
     enqueue(s, "income_check", f"income_check:{today:%Y-%m}", body, at_wib(today, summary_time(s)))
 
@@ -310,8 +310,8 @@ def queue_cycle_report(s: Session, now: datetime) -> None:
     end = today - timedelta(days=1)
     label = f"Siklus ini ({tgl(cur.start_date, False)} – {tgl(end, False)})"
     base = setting_int(s, "base_income", 5_729_000)
-    body = ("📒 Laporan siklus (kiriman baru belum dicatat)\n" + cycle_report(s, cur, end, label)
-            + f"\nKalau kiriman sudah masuk, catat \"kiriman masuk {rp(base).replace('Rp', '')}\" untuk mulai siklus baru.")
+    body = ("📒 Laporan siklus (gaji baru belum dicatat)\n" + cycle_report(s, cur, end, label)
+            + f"\nKalau gaji sudah masuk, catat \"gaji masuk {rp(base).replace('Rp', '')}\" untuk mulai siklus baru.")
     enqueue(s, "cycle_report", key, body, at_wib(report_day, summary_time(s)))
 
 

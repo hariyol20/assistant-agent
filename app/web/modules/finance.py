@@ -68,9 +68,17 @@ def _chips(view: View) -> str:
 
 
 def _saving_note(d: FinanceData) -> str:
-    status = ("ideal tercapai" if d.saving_spent >= d.saving_ideal
-              else "minimal tercapai" if d.saving_spent >= d.saving_min else "belum mencapai minimal")
-    return f"{status} (min {rp(d.saving_min)})"
+    net = d.saving_spent - d.saving_used
+    if d.saving_min == d.saving_ideal:
+        status = "target tercapai" if net >= d.saving_ideal else "belum mencapai target"
+        note = f"{status} (target {rp(d.saving_ideal)})"
+    else:
+        status = ("ideal tercapai" if net >= d.saving_ideal
+                  else "minimal tercapai" if net >= d.saving_min else "belum mencapai minimal")
+        note = f"{status} (min {rp(d.saving_min)})"
+    if d.saving_used:
+        note += f" · dipakai nutup Lain-lain {rp(d.saving_used)}"
+    return note
 
 
 def _summary(d: FinanceData) -> str:
@@ -195,7 +203,7 @@ def render(view: View) -> str:
         return (
             heading("Keuangan")
             + card("Belum ada siklus",
-                   '<p>Catat kiriman lewat bot, mis. "kiriman masuk 5.729.000", lalu jawab "ya".</p>', "wallet")
+                   '<p>Catat gaji lewat bot, mis. "gaji masuk 5.729.000", lalu jawab "ya".</p>', "wallet")
             + card("Unduh data", EXPORT_FORM, "download")
         )
     when = f"hari ke-{d.day_no} dari {d.total_days}" if d.is_current else f"selesai, {d.total_days} hari"

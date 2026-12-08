@@ -64,11 +64,11 @@ def test_rule_route_tagihan():
 
 def test_peringatan_80_lalu_100_tidak_diulang(talk, session_factory):
     start_cycle(talk)
-    reply = talk("ojol 110rb")  # Transport 130.000 -> 85%
-    assert "⚠️ Transport sudah 85% dari anggaran (Rp110.000 / Rp130.000). Sisa Rp20.000 untuk 31 hari" in reply
-    assert "⚠️ Transport" not in talk("parkir 2000")  # 86%: sudah diperingatkan
-    reply = talk("ojol 30rb")  # 142.000 / 130.000
-    assert "🚨 Anggaran Transport sudah lewat: Rp142.000 dari Rp130.000 (109%), lebih Rp12.000." in reply
+    reply = talk("ojol 580rb")  # Lain-lain 679.000 -> 85%
+    assert "⚠️ Lain-lain sudah 85% dari anggaran (Rp580.000 / Rp679.000). Sisa Rp99.000 untuk 31 hari" in reply
+    assert "⚠️ Lain-lain" not in talk("parkir 2000")  # 86%: sudah diperingatkan
+    reply = talk("ojol 150rb")  # 732.000 / 679.000
+    assert "🚨 Anggaran Lain-lain sudah lewat: Rp732.000 dari Rp679.000 (108%), lebih Rp53.000." in reply
     assert "⚠️" not in reply.split("🚨")[1]  # satu peringatan per kategori (level tertinggi)
     assert "🚨" not in talk("parkir 2000")
     assert {lv for _, lv in alerts(session_factory)} == {"80", "100"}
@@ -76,18 +76,18 @@ def test_peringatan_80_lalu_100_tidak_diulang(talk, session_factory):
 
 def test_langsung_100_mencatat_80_juga(talk, session_factory):
     start_cycle(talk)
-    reply = talk("ojol 140rb")
-    assert "🚨 Anggaran Transport sudah lewat" in reply and "85%" not in reply
+    reply = talk("ojol 700rb")
+    assert "🚨 Anggaran Lain-lain sudah lewat" in reply and "85%" not in reply
     assert {lv for _, lv in alerts(session_factory)} == {"80", "100"}
-    assert "⚠️ Transport" not in talk("parkir 2000")
+    assert "⚠️ Lain-lain" not in talk("parkir 2000")
 
 
 def test_undo_menghapus_status_peringatan(talk, session_factory):
     start_cycle(talk)
-    assert "⚠️ Transport sudah 85%" in talk("ojol 110rb")
+    assert "⚠️ Lain-lain sudah 85%" in talk("ojol 580rb")
     talk("undo")
     assert alerts(session_factory) == set()
-    assert "⚠️ Transport sudah 85%" in talk("ojol 110rb")  # boleh muncul lagi
+    assert "⚠️ Lain-lain sudah 85%" in talk("ojol 580rb")  # boleh muncul lagi
 
 
 def test_peringatan_laju(talk, session_factory):
@@ -97,15 +97,8 @@ def test_peringatan_laju(talk, session_factory):
     reply = talk("makan 650rb")  # 1.050.000 / 1.500.000 = 70%
     assert "📈 Makan & Minum sudah 70% dari anggaran, padahal baru hari ke-12 dari 31." in reply
     assert "sisa Rp450.000 untuk 20 hari (~Rp22.500/hari)" in reply
-    assert "📈" not in talk("kopi 10rb")  # tidak diulang
+    assert "📈" not in talk("nasi 10rb")  # tidak diulang
     assert "⚠️ Makan & Minum sudah 81%" in talk("makan 160rb")  # 1.220.000 -> naik ke 80%
-
-
-def test_listrik_tanpa_laju_dan_pas_100_bukan_alarm(talk):
-    start_cycle(talk)
-    reply = talk("token listrik 150rb")
-    assert "ℹ️ Anggaran Listrik siklus ini sudah terpakai semua (Rp150.000)." in reply
-    assert "🚨" not in reply and "📈" not in reply
 
 
 def test_kategori_tetap_dan_tabungan_tanpa_peringatan(talk, session_factory):
@@ -117,23 +110,23 @@ def test_kategori_tetap_dan_tabungan_tanpa_peringatan(talk, session_factory):
 
 
 def test_tanpa_siklus_tanpa_peringatan(talk, session_factory):
-    reply = talk("ojol 140rb")
+    reply = talk("ojol 700rb")
     assert "✅ Tercatat" in reply and "🚨" not in reply
     assert alerts(session_factory) == set()
 
 
 def test_transaksi_sebelum_siklus_tidak_memicu(talk, session_factory):
     start_cycle(talk)
-    talk("kemarin ojol 140rb")  # 16 Des: siklus lalu (belum ada) -> bukan siklus ini
+    talk("kemarin ojol 700rb")  # 16 Des: siklus lalu (belum ada) -> bukan siklus ini
     assert alerts(session_factory) == set()
 
 
 def test_koreksi_nominal_memicu_peringatan(talk):
     start_cycle(talk)
     talk("ojol 50rb")
-    reply = talk("yang ojol harusnya 110rb")
-    assert "Rp50.000 → Rp110.000" in reply
-    assert "⚠️ Transport sudah 85%" in reply
+    reply = talk("yang ojol harusnya 580rb")
+    assert "Rp50.000 → Rp580.000" in reply
+    assert "⚠️ Lain-lain sudah 85%" in reply
 
 
 # --- tagihan kos ---------------------------------------------------------------------
@@ -222,7 +215,7 @@ def test_llm_tanya_kos(talk_llm, fake_llm):
 def test_siklus_lalu_memakai_snapshot_anggaran(talk):
     start_cycle(talk)
     talk("makan 1,2jt, ojol 50rb")
-    talk("nabung 1,8jt")
+    talk("nabung 2jt")
     talk.now = at(17, 1, 2027)
     start_cycle(talk)
     talk("anggaran makan jadi 2jt")  # hanya siklus baru (dan berikutnya)
@@ -230,7 +223,7 @@ def test_siklus_lalu_memakai_snapshot_anggaran(talk):
     lines = reply.splitlines()
     assert lines[0].startswith("📊 Siklus lalu (17 Des – 16 Jan): pengeluaran Rp1.250.000 dari anggaran")
     assert "1. Makan & Minum: Rp1.200.000 (96%) · anggaran Rp1.500.000 (80%)" in lines
-    assert "2. Transport: Rp50.000 (4%) · anggaran Rp130.000 (38%)" in lines
-    assert "💰 Tabungan Rp1.800.000 (target min Rp1.800.000, ideal Rp2.000.000): ✅ minimal tercapai" in lines
+    assert "2. Lain-lain: Rp50.000 (4%) · anggaran Rp679.000 (7%)" in lines
+    assert "💰 Tabungan Rp2.000.000 (target Rp2.000.000): ✅ tercapai" in lines
     # status siklus berjalan memakai snapshot siklus baru
     assert "Rp0 / Rp2.000.000" in talk("sisa jatah harian berapa?")

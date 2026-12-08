@@ -18,10 +18,10 @@ def test_kiriman_telat_atau_awal():
 
 
 def test_contoh_handoff_jatah_harian():
-    # Siklus 17 Des - 16 Jan = 31 hari: makan ~Rp48.400/hari, fleksibel ~Rp68.100/hari.
+    # Siklus 17 Des - 16 Jan = 31 hari: makan ~Rp48.400/hari, fleksibel (makan + lain-lain) ~Rp70.300/hari.
     days = cycle_days(date(2026, 12, 17), date(2026, 12, 17), 17)
     assert rp_round(daily_allowance(1_500_000, 0, days.left)) == "Rp48.400"
-    assert rp_round(daily_allowance(2_110_000, 0, days.left)) == "Rp68.100"
+    assert rp_round(daily_allowance(2_179_000, 0, days.left)) == "Rp70.300"
 
 
 def test_sisa_hari_dan_lewat_perkiraan():

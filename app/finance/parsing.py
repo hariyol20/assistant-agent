@@ -25,6 +25,22 @@ _AMOUNT_RE = re.compile(
     """,
     re.IGNORECASE | re.VERBOSE,
 )
+# Tahun pada tanggal ("20 November 2026", "tahun 2026", "2026-11-20") bukan nominal.
+_BEFORE_YEAR_RE = re.compile(
+    r"(?<![a-z])(?:januari|februari|maret|april|mei|juni|juli|agustus|september|oktober|november|"
+    r"desember|jan|feb|mar|apr|jun|jul|agu|agt|ags|aug|sep|sept|okt|oct|nov|des|dec|tahun|thn)\.?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _is_year(m: re.Match[str], value: int) -> bool:
+    if m.group("rp") or m.group("suf") or len(m.group("num")) != 4 or not 2000 <= value <= 2099:
+        return False
+    if re.match(r"-\d{1,2}(?!\d)", m.string[m.end():]):
+        return True
+    return bool(_BEFORE_YEAR_RE.search(m.string[: m.start()]))
+
+
 # Angka polos (tanpa Rp/akhiran) di bawah ini dianggap bukan uang ("2 porsi", "jam 10").
 MIN_PLAIN_AMOUNT = 100
 
@@ -85,7 +101,7 @@ def find_amounts(text: str) -> list[AmountToken]:
     found = []
     for m in _AMOUNT_RE.finditer(text):
         value = _match_value(m)
-        if value is not None:
+        if value is not None and not _is_year(m, value):
             found.append(AmountToken(m.start(), m.end(), value, m.group(0).strip()))
     return found
 
@@ -208,43 +224,50 @@ def is_undo(text: str) -> bool:
 
 # --- Kategori otomatis (cadangan bila LLM tidak dipakai/gagal) ------------------
 
+# Empat kategori. Makan = makan utama; jajan/kopi/cemilan dan semua selain Kos, Makan,
+# Tabungan = Lain-lain (keputusan pengguna 8 Des 2026).
 CATEGORY_KEYWORDS: dict[str, list[str]] = {
     "Makan & Minum": [
-        "makan", "sarapan", "makan siang", "makan malam", "kopi", "teh", "es", "minum", "bakso",
-        "nasi", "ayam", "mie", "mi", "soto", "sate", "gorengan", "jajan", "snack", "roti",
-        "gofood", "grabfood", "shopeefood", "warteg", "padang", "galon", "aqua", "boba",
-        "martabak", "seblak", "cilok", "buah", "sayur", "indomie", "susu", "lauk", "geprek",
-        "pecel", "burger", "pizza", "kfc", "mcd", "warkop", "cemilan",
+        "makan", "sarapan", "makan siang", "makan malam", "minum", "air minum", "galon", "aqua", "beras",
+        "bakso", "nasi", "ayam", "mie", "mi", "soto", "sate", "gofood", "grabfood", "shopeefood",
+        "warteg", "padang", "buah", "sayur", "indomie", "lauk", "geprek", "pecel", "burger", "pizza",
+        "kfc", "mcd",
     ],
-    "Transport": [
-        "parkir", "grab", "gojek", "ojol", "ojek", "bensin", "bbm", "pertalite", "pertamax",
-        "angkot", "bus", "krl", "kereta", "transjakarta", "mrt", "lrt", "tol", "taksi",
-        "maxim", "travel", "servis motor", "ban", "tiket",
-    ],
-    "Pulsa & Internet": ["pulsa", "kuota", "paket data", "internet", "wifi", "indihome"],
-    "Listrik": ["listrik", "token listrik", "token", "pln"],
-    "Kebutuhan Harian": [
-        "sabun", "sampo", "shampo", "odol", "pasta gigi", "laundry", "deterjen", "detergen",
+    "Lain-lain": [
+        # jajan
+        "jajan", "jajanan", "kopi", "teh", "es", "es krim", "boba", "jus", "susu", "snack", "cemilan",
+        "gorengan", "martabak", "seblak", "cilok", "dimsum", "roti", "donat", "kue", "coklat", "keripik",
+        "warkop", "nongkrong",
+        # transport
+        "parkir", "grab", "gojek", "ojol", "ojek", "bensin", "bbm", "pertalite", "pertamax", "angkot",
+        "bus", "krl", "kereta", "transjakarta", "mrt", "lrt", "tol", "taksi", "maxim", "travel",
+        "servis motor", "ban", "tiket",
+        # listrik, pulsa, kebutuhan
+        "listrik", "token listrik", "token", "pln", "pulsa", "kuota", "paket data", "internet", "wifi",
+        "indihome", "sabun", "sampo", "shampo", "odol", "pasta gigi", "laundry", "deterjen", "detergen",
         "tisu", "tissue", "sikat", "alat mandi", "perlengkapan", "pembalut", "sandal", "gas",
+        "tabung gas", "skincare", "facial", "sunscreen", "serum",
+        # kesehatan, hiburan, sosial, belajar
+        "obat", "apotek", "dokter", "klinik", "vitamin", "masker", "bpjs", "nonton", "bioskop",
+        "netflix", "spotify", "game", "kondangan", "traktir", "kado", "hadiah", "youtube", "karaoke",
+        "patungan", "sedekah", "infak", "kursus", "buku", "cetak cv", "print", "fotokopi",
+        "sertifikasi", "udemy", "coursera", "seminar", "webinar", "les",
+        # nama lama / umum
+        "lain lain", "lainnya", "cadangan", "transport", "kesehatan", "hiburan", "kebutuhan harian",
     ],
-    "Kesehatan": ["obat", "apotek", "dokter", "klinik", "vitamin", "masker", "bpjs"],
-    "Hiburan & Sosial": [
-        "nonton", "bioskop", "netflix", "spotify", "game", "kondangan", "nongkrong", "traktir",
-        "kado", "hadiah", "youtube", "karaoke", "patungan",
-    ],
-    "Karier & Belajar": [
-        "kursus", "buku", "cetak cv", "print", "fotokopi", "sertifikasi", "udemy", "coursera",
-        "seminar", "webinar", "les",
-    ],
-    "Kos & Tempat Tinggal": ["kos", "kost", "sewa kamar", "bayar kos"],
+    "Kos & Tempat Tinggal": ["kos", "kost", "kosan", "kostan", "sewa kamar", "bayar kos"],
     "Tabungan": ["nabung", "tabung", "tabungan", "reksadana", "investasi"],
 }
-DEFAULT_CATEGORY = "Cadangan"
+DEFAULT_CATEGORY = "Lain-lain"
+_JAJAN_RE = re.compile(r"(?<!\w)jajan(?:an)?(?!\w)")
 
 
 def guess_category(description: str) -> str | None:
-    """Kategori dari kata kunci; frasa terpanjang menang. None jika tidak ada."""
+    """Kategori dari kata kunci; frasa terpanjang menang, "jajan" selalu Lain-lain.
+    None jika tidak ada."""
     t = normalize(description)
+    if _JAJAN_RE.search(t):
+        return DEFAULT_CATEGORY
     best: tuple[int, str] | None = None
     for category, words in CATEGORY_KEYWORDS.items():
         for w in words:
@@ -260,7 +283,9 @@ _INCOME_RE = re.compile(
     r"terima|fee|honor|bonus|thr|cair)(?!\w)",
     re.IGNORECASE,
 )
-_BASE_INCOME_RE = re.compile(r"(?<!\w)(kiriman|uang bulanan|bulanan|transferan ortu)(?!\w)", re.I)
+_BASE_INCOME_RE = re.compile(r"(?<!\w)(gaji|gajian|kiriman|uang bulanan|bulanan|transferan ortu)(?!\w)", re.I)
+# "bonus gaji", "THR", "uang lembur" tetap pemasukan tambahan.
+_EXTRA_INCOME_RE = re.compile(r"(?<!\w)(bonus|thr|lembur|insentif|fee|honor)(?!\w)", re.I)
 
 
 def looks_like_income(text: str) -> bool:
@@ -271,7 +296,7 @@ def looks_like_income(text: str) -> bool:
 
 
 def looks_like_base_income(text: str) -> bool:
-    return bool(_BASE_INCOME_RE.search(text))
+    return bool(_BASE_INCOME_RE.search(text)) and not _EXTRA_INCOME_RE.search(text)
 
 
 # --- Memecah pesan menjadi item ---------------------------------------------------

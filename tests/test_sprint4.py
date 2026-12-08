@@ -262,7 +262,7 @@ def test_laporan_siklus_tgl_16_lalu_tidak_diulang_saat_siklus_baru(session_facto
     msgs = tick(session_factory, w(16, 5, 3, 1, 2027), box)
     assert len(msgs) == 2 and msgs[0].startswith("☀️ Pagi!")
     report = msgs[1]
-    assert report.startswith("📒 Laporan siklus (kiriman baru belum dicatat)")
+    assert report.startswith("📒 Laporan siklus (gaji baru belum dicatat)")
     assert "Siklus ini (17 Des – 15 Jan)" in report and "Makan & Minum: Rp50.000" in report
     assert tick(session_factory, w(16, 9, 0, 1, 2027), box) == []
     start_cycle(talk, w(17, 9, 0, 1, 2027))
@@ -295,18 +295,18 @@ def test_cek_kiriman_tgl_18(session_factory, talk, box):
     start_cycle(talk, w(17, 10))
     tick(session_factory, w(17, 5, 0, 1, 2027), box)
     msgs = tick(session_factory, w(18, 5, 5, 1, 2027), box)
-    assert "Uang kiriman sudah masuk?" in msgs[0] and "🔔 Juga:" in msgs[0]
-    assert tick(session_factory, w(19, 5, 5, 1, 2027), box)[0].count("Uang kiriman") == 0
+    assert "Gaji sudah masuk?" in msgs[0] and "🔔 Juga:" in msgs[0]
+    assert tick(session_factory, w(19, 5, 5, 1, 2027), box)[0].count("Gaji sudah masuk") == 0
 
 
 def test_cek_kiriman_tidak_muncul_bila_siklus_baru_sudah_mulai(session_factory, talk, box):
     start_cycle(talk, w(17, 10))
-    assert all("Uang kiriman" not in m for m in tick(session_factory, w(18, 5, 5), box))
+    assert all("Gaji sudah masuk" not in m for m in tick(session_factory, w(18, 5, 5), box))
 
 
 def test_cek_kiriman_tanpa_siklus(session_factory, box):
     msgs = tick(session_factory, w(18, 5, 5), box)
-    assert "Uang kiriman sudah masuk?" in msgs[0]
+    assert "Gaji sudah masuk?" in msgs[0]
 
 
 # --- tagihan H-3 -----------------------------------------------------------------------------
