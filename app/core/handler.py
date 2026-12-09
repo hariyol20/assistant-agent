@@ -7,15 +7,17 @@ from datetime import UTC, datetime
 
 from app.config import Settings
 from app.core.agent import respond, respond_file
+from app.core.voice import voice_to_text
 from app.db import SessionFactory, insert_ignore
 from app.errors import log_error
 from app.finance.export import parse_export_command, run_export
 from app.llm.base import LLMProvider
+from app.llm.transcribe import GroqTranscriber
 from app.messaging.base import IncomingMessage, MessagingAdapter
 from app.models import MessageLog
 from app.web.commands import LINK_INTENT, LOG_PLACEHOLDER
 
-REPLY_UNSUPPORTED = "Maaf, jenis pesan ini belum didukung. Kirim teks aja ya (atau CV dalam PDF)."
+REPLY_UNSUPPORTED = "Maaf, jenis pesan ini belum didukung. Kirim teks atau voice note ya (atau CV dalam PDF)."
 MAX_CV_BYTES = 5 * 1024 * 1024
 REPLY_ERROR = "Waduh, ada error di sisiku. Nggak ada yang berubah; coba kirim lagi ya."
 
@@ -27,6 +29,7 @@ def handle_incoming(
     msg: IncomingMessage,
     llm: LLMProvider | None = None,
     now: datetime | None = None,
+    transcriber: GroqTranscriber | None = None,
 ) -> str:
     """Proses satu pesan. Mengembalikan label hasil (untuk log dan tes)."""
     is_owner = not settings.setup_mode and msg.sender_id == settings.owner_telegram_id
@@ -63,7 +66,23 @@ def handle_incoming(
         return "ignored_sender"
 
     # 5. Agent (to-do + keuangan). Diproses sebelum webhook membalas 200 (serverless).
-    if (msg.text is None or not msg.text.strip()) and msg.file_id:
+    text = msg.text
+    heard, voice_reply = "", ""
+    if msg.is_voice and msg.file_id:
+        spoken, voice_reply = voice_to_text(session_factory, adapter, settings, msg, transcriber)
+        if spoken:
+            text, heard = spoken, f"🎙️ Kedengarannya: \"{spoken}\"\n\n"
+            with session_factory() as session:
+                session.execute(
+                    MessageLog.__table__.update()
+                    .where(MessageLog.channel == msg.channel, MessageLog.msg_id == msg.msg_id)
+                    .values(body=spoken)
+                )
+                session.commit()
+
+    if voice_reply:
+        intent, reply = "voice_failed", voice_reply
+    elif (text is None or not text.strip()) and msg.file_id:
         try:
             too_big = msg.file_size is not None and msg.file_size > MAX_CV_BYTES
             intent, reply = respond_file(
@@ -74,22 +93,23 @@ def handle_incoming(
         except Exception as exc:
             log_error(session_factory, settings, "agent:file", exc, {"msg_id": msg.msg_id})
             intent, reply = "error", REPLY_ERROR
-    elif msg.text is None or not msg.text.strip():
+    elif text is None or not text.strip():
         intent, reply = "unsupported", REPLY_UNSUPPORTED
     else:
         try:
-            export_req = parse_export_command(msg.text)
+            export_req = parse_export_command(text)
             if export_req is not None:  # K-09: ekspor CSV (baca saja, kirim berkas)
                 intent, reply = run_export(
                     session_factory, adapter, msg.chat_id, export_req, now or datetime.now(UTC)
                 )
             else:
                 intent, reply = respond(
-                    session_factory, settings, msg.msg_id, msg.text, llm, now or datetime.now(UTC)
+                    session_factory, settings, msg.msg_id, text, llm, now or datetime.now(UTC)
                 )
         except Exception as exc:  # transaksi DB di agent di-rollback; tetap balas pengguna
             log_error(session_factory, settings, "agent", exc, {"msg_id": msg.msg_id})
             intent, reply = "error", REPLY_ERROR
+    reply = heard + reply  # tampilkan yang terdengar agar salah dengar langsung ketahuan
     sent_ids = adapter.send_text(msg.chat_id, reply)
 
     with session_factory() as session:

@@ -20,6 +20,9 @@ class IncomingMessage:
     file_name: str | None = None
     file_mime: str | None = None
     file_size: int | None = None
+    # Voice note: file_id menunjuk rekaman; duration dalam detik.
+    is_voice: bool = False
+    duration: int | None = None
 
 
 class MessagingAdapter(ABC):

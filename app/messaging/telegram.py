@@ -76,7 +76,8 @@ class TelegramAdapter(MessagingAdapter):
         chat = message.get("chat") or {}
         sender = message.get("from") or {}
         text = message.get("text")
-        doc = message.get("document") if isinstance(message.get("document"), dict) else {}
+        voice = message.get("voice") if isinstance(message.get("voice"), dict) else None
+        doc = voice or (message.get("document") if isinstance(message.get("document"), dict) else {})
         return [
             IncomingMessage(
                 channel=self.channel,
@@ -89,6 +90,8 @@ class TelegramAdapter(MessagingAdapter):
                 file_name=str(doc.get("file_name") or "")[:200] or None,
                 file_mime=str(doc.get("mime_type") or "")[:100] or None,
                 file_size=int(doc["file_size"]) if isinstance(doc.get("file_size"), int) else None,
+                is_voice=voice is not None,
+                duration=voice["duration"] if voice and isinstance(voice.get("duration"), int) else None,
             )
         ]
 

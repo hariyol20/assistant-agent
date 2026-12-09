@@ -573,6 +573,16 @@ Tes parsing wajib (fungsi kode): 25rb=25000; 20k=20000; 2,5jt=2500000; 1,8jt=180
   total, tidak ada pesan sama sekali (ringkasan pagi yang tidak datang = tanda bahaya).
 - Tes: `scripts/test_local.ps1` memakai PostgreSQL lokal (binari di `%USERPROFILE%\pgsql-test`).
 
+## 11l. Voice note (F-06, 9 Des 2026; tanpa migrasi)
+- Prioritas 3 (keputusan pengguna 9 Des): urutan voice note -> scan struk (TOTAL saja per struk, konfirmasi dulu)
+  -> dashboard interaktif (filter/pencarian + grafik bisa disentuh; TIDAK termasuk ubah data dari web).
+- Voice note pemilik (<= 2 menit, <= 5 MB) ditranskripsi Groq `whisper-large-v3-turbo` (`language=id`), dirapikan
+  KODE (`app/spoken.py`: kata bilangan uang/jam/tanggal -> angka), lalu diproses seperti pesan ketikan. Balasan
+  diawali "Kedengarannya: ..." agar salah dengar ketahuan; transaksi langsung dicatat dan bisa di-"undo".
+- Audio tidak disimpan; teks hasil transkripsi disimpan di `message_log`. Tanpa `GROQ_API_KEY` fitur mati.
+- Kuota (docs Groq, tabel batas tidak berlabel jelas free/developer): ~20 permintaan/menit, 2.000/hari.
+- Akurasi dengan suara asli BELUM diuji (hanya tes dengan transkripsi tiruan).
+
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
 - Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python

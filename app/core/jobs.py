@@ -66,6 +66,7 @@ LLM_ERROR_NOISE = 5  # error LLM sesekali (bot pakai pola kode) baru dilaporkan 
 _ERROR_LABELS = {
     "agent": "balas pesan",
     "agent:file": "baca berkas",
+    "agent:voice": "baca voice note",
     "webhook/telegram": "terima pesan",
     "internal/tick": "tick",
     "tick:dispatch": "kirim pesan terjadwal",

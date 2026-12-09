@@ -20,7 +20,8 @@ docs/HANDOFF.md. Kalau ada yang bertentangan, HANDOFF menang atas PRD v0.3.
 - Parsing nominal/tanggal dikerjakan KODE dengan unit test, bukan LLM. Output LLM divalidasi
   (app/core/agent.py): nominal harus ada di pesan, tanggal dari ungkapan di pesan, kategori dari DB.
 - LLM: Groq (OpenAI-compatible) lewat app/llm/; provider bisa diganti via LLM_PROVIDER.
-  Kirim ke LLM hanya teks pesan; jangan kirim riwayat atau data dari database. Pengecualian modul
+  Kirim ke LLM hanya teks pesan (dan rekaman voice note untuk transkripsi, app/llm/transcribe.py);
+  jangan kirim riwayat atau data dari database. Pengecualian modul
   lowongan (app/jobs/): isi email alert, teks lowongan, CV yang sudah dibuang kontaknya, dan profil kerja
   (skill/posisi/preferensi) boleh dikirim, selalu lewat tool yang hanya MELAPORKAN data (tanpa tool tulis)
   dan hasilnya divalidasi kode.
