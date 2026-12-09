@@ -115,7 +115,11 @@ def test_vision_respons_aneh_jadi_llm_error(data):
     ("raw", "value"),
     [("30.000", 30_000), ("Rp 30,000", 30_000), ("30.000,00", 30_000), ("Rp30.000,-", 30_000),
      ("TOTAL: 125.500", 125_500), (45000, 45_000), ("", None), ("dua puluh", None), ("12", None),
-     (True, None), ("30.000 50.000", None)],
+     (True, None), ("30.000 50.000", None),
+     # Bukti QRIS BCA (9 Des 2026): gaya Inggris dengan sen.
+     ("18,000.00", 18_000), ("IDR 18,000.00", 18_000), ("IDR18,000.00", 18_000), ("18,000.00 IDR", 18_000),
+     ("Total: IDR 1,550,000.00", 1_550_000), ("18000.00", 18_000), ("Rp18.000,00", 18_000), (18000.0, 18_000),
+     (18000.5, None)],
 )
 def test_parse_total(raw, value):
     assert receipt.parse_total(raw) == value

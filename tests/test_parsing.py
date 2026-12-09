@@ -51,6 +51,8 @@ def test_nominal_wajib(text, expected):
         ("2,5rb", 2_500),
         ("15,000", 15_000),
         ("15.000,00", 15_000),
+        ("18,000.00", 18_000),  # gaya Inggris dengan sen (bukti bayar BCA)
+        ("Rp1,550,000.00", 1_550_000),
         ("25RB", 25_000),
         ("100", 100),
     ],

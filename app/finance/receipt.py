@@ -55,11 +55,15 @@ def _clean(value: Any, limit: int) -> str:
 
 
 def parse_total(raw: Any) -> int | None:
-    """"30.000", "Rp 30,000", "30.000,00", "Rp30.000,-" -> 30000. Selain satu nominal -> None."""
-    if isinstance(raw, int) and not isinstance(raw, bool):
-        return raw if raw > 0 else None
-    text = re.sub(r"(?i)^\s*(?:total|idr)\s*:?\s*", "", str(raw or "")).strip()
-    return parse_amount(re.sub(r"[.,]\s*[-–]+$", "", text))
+    """"30.000", "Rp 30,000", "IDR 30,000.00", "30000.00", "Rp30.000,-" -> 30000.
+    Selain satu nominal -> None."""
+    if isinstance(raw, int | float) and not isinstance(raw, bool):
+        return int(raw) if raw > 0 and raw == int(raw) else None
+    text = re.sub(r"(?i)^\s*(?:total\s*:?\s*)?(?:idr\s*)?", "", str(raw or ""))
+    text = re.sub(r"(?i)\s*idr\s*$", "", text).strip()
+    text = re.sub(r"[.,]\s*[-–]+$", "", text)
+    text = re.sub(r"(?<=\d{3})[.,]00$", "", text)  # sen nol di ujung
+    return parse_amount(text)
 
 
 def _printed_date(raw: Any) -> date | None:

@@ -65,7 +65,10 @@ def _number_value(num: str, suffix: str) -> Decimal | None:
         return Decimal(num.replace(".", ""))
     if re.fullmatch(r"\d{1,3}(?:,\d{3})+", num):
         return Decimal(num.replace(",", ""))
-    m = re.fullmatch(r"(\d{1,3}(?:\.\d{3})*|\d+),(\d{1,2})", num)
+    # Gaya Inggris lengkap dengan sen ("18,000.00"), dipakai bukti bayar bank seperti BCA.
+    if re.fullmatch(r"\d{1,3}(?:,\d{3})+\.\d{2}", num):
+        return Decimal(num.replace(",", ""))
+    m =re.fullmatch(r"(\d{1,3}(?:\.\d{3})*|\d+),(\d{1,2})", num)
     if m:
         return Decimal(m.group(1).replace(".", "") + "." + m.group(2))
     return None
