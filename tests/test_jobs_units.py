@@ -9,7 +9,7 @@ from app.jobs import sources
 from app.jobs.extract import extract_heuristic, posted_from_text, validate_items
 from app.jobs.filter import Candidate, check, min_experience_years
 from app.jobs.profile import Profile, canonical_skill, find_portfolio, sanitize_cv, skills_in_text
-from app.jobs.score import Item, parse_scores, score_by_code
+from app.jobs.score import Item, cap_components, parse_scores, score_by_code
 from app.jobs.sources import GmailImap, fetch_jooble, fetch_remotive, parse_email, platform_of
 from app.jobs.text import html_to_text, plain_with_refs, strip_html
 from app.jobs.urls import clean_url, dedup_key, normalize_url
@@ -194,6 +194,59 @@ def test_parse_scores_clamps_and_validates_ids():
     assert out[1].score == 100 and "http" not in out[1].reason
     assert out[2].score == 28 and out[2].reason == "a b"
     assert set(out) == {1, 2}
+
+
+FULL = {"id": 1, "role": 30, "skill": 30, "level": 20, "location": 15, "other": 5, "reason": "cocok: semua"}
+
+
+def _capped(item: Item, **raw: int) -> int:
+    row = {**FULL, **raw, "id": item.id}
+    return parse_scores([row], {item.id}, {item.id: item}, P)[item.id].score
+
+
+def test_llm_terlalu_murah_dipotong_menurut_bukti():
+    bukti = Item(1, "Junior Data Analyst", "PT A", "Jakarta", "hybrid", None,
+                 "Fresh graduate. Menguasai SQL, Python, dan Power BI untuk dashboard.")
+    assert _capped(bukti) == 100  # semua tertulis: nilai penuh lolos
+
+    # judul sama persis, tapi deskripsi tidak menyebut skill/level/lokasi apa pun
+    kosong = Item(2, "Data Analyst", "PT B", None, None, None, "Bergabunglah dengan tim kami yang dinamis.")
+    assert _capped(kosong) == 30 + 8 + 14 + 8 + 5 < 70
+
+    # tanpa deskripsi sama sekali: tak ada skill tertulis (maks 8); judul + lokasi cocok tetap bisa lolos tipis
+    judul_saja = Item(3, "Data Analyst", "PT C", "Jakarta Selatan", None, None, None)
+    assert _capped(judul_saja) == 30 + 8 + 14 + 15 + 5
+
+    # butuh pengalaman 3+ tahun, di luar kota, dan hanya satu skill tertulis
+    berat = Item(4, "Data Analyst", "PT D", "Surabaya", "onsite", None, "Minimal 4 tahun pengalaman. Wajib SQL.")
+    assert _capped(berat) == 30 + 14 + 6 + 6 + 5
+
+
+def test_batas_skill_menurut_jumlah_skill_tertulis():
+    def skill(text: str) -> int:
+        it = Item(1, "Data Analyst", None, "Jakarta", None, None, text)
+        return cap_components({"role": 30, "skill": 30, "level": 20, "location": 15, "other": 5}, it, P)["skill"]
+
+    assert skill("Bekerja sama dengan banyak tim.") == 8
+    assert skill("Wajib SQL.") == 14
+    assert skill("Wajib SQL dan Python.") == 22
+    assert skill("Wajib SQL, Python, dan statistika.") == 30
+    assert skill("Visualisasi dengan Tableau atau Looker.") == 14  # alat visualisasi setara: satu cocok = satu skill
+
+
+def test_peran_tidak_sama_tidak_dapat_nilai_penuh():
+    def role(title: str) -> int:
+        it = Item(1, title, None, "Jakarta", None, None, "SQL Python statistika")
+        return cap_components({"role": 30, "skill": 0, "level": 0, "location": 0, "other": 0}, it, P)["role"]
+
+    assert role("Junior Data Analyst") == 30
+    assert role("Analytics Engineer") == 24  # mirip (pola peran data), bukan posisi target
+    assert role("Staf Administrasi") == 12
+
+
+def test_tanpa_profil_atau_data_batas_tidak_aktif():
+    row = {**FULL, "id": 1}
+    assert parse_scores([row], {1})[1].score == 100  # perilaku lama bila konteks tidak diberikan
 
 
 def test_score_by_code():

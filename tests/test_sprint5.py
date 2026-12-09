@@ -146,7 +146,9 @@ def test_collect_gmail_extract_and_score_with_llm(session_factory, fake_llm):
         assert collect(s, w(7, 6, 15), js) == []
     assert mail.calls == 1
     got = {r.title: r for r in listings(session_factory)}
-    assert got["Data Analyst"].stage == "scored" and got["Data Analyst"].match_score == 85
+    # LLM memberi 85, tapi email hanya memuat judul/perusahaan/lokasi: tanpa bukti skill dan level,
+    # kode memotong skill 25 -> 8 dan level 15 -> 14 (30 + 8 + 14 + 15 + 0).
+    assert got["Data Analyst"].stage == "scored" and got["Data Analyst"].match_score == 67
     assert got["Data Analyst"].score_by == "llm" and got["Data Analyst"].match_reason == "cocok: SQL, Python"
     assert "Posisi target" in fake_llm.prompts[1] and "PT Maju Jaya" in fake_llm.prompts[1]
     # Jam berikutnya: Gmail dicek lagi (email sama tidak diambil ulang).

@@ -656,6 +656,21 @@ angka KPI besar, stiker miring, kotak cari + pil segmen, ikon SVG inline. Mode g
 - Daftar transaksi: ikon jenis (pemasukan/pengeluaran) dan nominal pengeluaran berawalan "-".
 - Interaktivitas referensi (filter/tab via JS) diganti tautan/form GET yang sudah ada (halaman cari).
 
+## 11r. Skor lowongan diperketat (9 Des 2026; tanpa migrasi, prompt skor berubah)
+Keluhan: 23 dari 24 lowongan dapat skor 70+. Penyebab: prompt tanpa patokan, model kecil murah hati, dan hanya 450
+karakter deskripsi yang dilihat. Perbaikan di `app/jobs/score.py`:
+- `cap_components`: nilai tiap komponen dari LLM dipotong kode menurut bukti di teks yang sama dengan yang dilihat LLM
+  (judul + potongan deskripsi). Skill: 0/1/2/3+ skill kandidat tertulis -> maks 8/14/22/30 (Power BI/Looker/Tableau
+  setara). Peran: judul memuat posisi target 30, pola peran data 24, lain 12. Level: butuh 3+ tahun 6, junior/0-2 tahun
+  tertulis 20, tidak disebut 14. Lokasi: cocok preferensi 15, tanpa info/"Indonesia" saja 8, tidak cocok 6.
+  Aktif hanya bila `parse_scores` diberi `known` + `profile` (jalur `score_with_llm`).
+- Prompt `SCORE_SYSTEM` diberi skala ketat + perintah menyebut kekurangan di alasan.
+- `matched_skills` dipakai bersama oleh skor kode (cadangan) dan batas bukti. Ambang SEND_MIN/KEEP_MIN tidak berubah.
+- Akibatnya skor lowongan lama tidak dihitung ulang; hanya yang dinilai sesudah deploy. Lowongan dari email yang
+  hanya memuat judul/perusahaan/lokasi kini paling tinggi sekitar 67-72.
+- Diuji dengan LLM sungguhan (contoh sintetis): 94 / 70 / 0 / 0 untuk analis junior, ilmuwan data, insinyur data,
+  staf administrasi.
+
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
 - Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python
