@@ -17,11 +17,13 @@ from app.web.layout import (
     icon,
     item,
     item_list,
+    more,
     pill,
     table,
     tile,
     tiles,
 )
+from app.web.modules.search import TASK_PATH, link
 
 SERIES = [("Tepat waktu", "st-good"), ("Telat", "st-late"), ("Belum selesai (lewat)", "st-missed"),
           ("Belum jatuh tempo", "st-next")]
@@ -74,8 +76,10 @@ def _agenda(d: TaskData) -> str:
 def _load_card(d: TaskData) -> str:
     points = [(str(day.day), count, tgl(day)) for day, count in d.load]
     rows = [(_day_name(day, d.today), count) for day, count in d.load]
+    hrefs = [link(TASK_PATH, dari=day, sampai=day) for day, _ in d.load]
+    body = charts.count_columns(points, hrefs=hrefs) + '<p class="hint">Ketuk hari untuk lihat tugasnya.</p>'
     return card("Beban pekan ini & pekan depan",
-                charts.count_columns(points) + details("Lihat angkanya", table(["Hari", "Tugas"], rows, (1,))),
+                body + details("Lihat angkanya", table(["Hari", "Tugas"], rows, (1,))),
                 "chart")
 
 
@@ -83,14 +87,16 @@ def _weekly_card(d: TaskData) -> str:
     cols = [(tgl(w.monday, False), [w.on_time, w.late, w.missed, w.upcoming]) for w in d.weeks]
     rows = [(f"{tgl(w.monday, False)} – {tgl(w.monday + timedelta(days=6), False)}",
              w.on_time, w.late, w.missed, w.upcoming) for w in reversed(d.weeks)]
-    body = charts.stacked_columns(cols, SERIES)
+    hrefs = [link(TASK_PATH, dari=w.monday, sampai=w.monday + timedelta(days=6)) for w in d.weeks]
+    body = charts.stacked_columns(cols, SERIES, hrefs=hrefs)
+    body += '<p class="hint">Ketuk pekan untuk lihat tugasnya.</p>'
     body += details("Lihat angkanya", table(["Pekan", "Tepat", "Telat", "Lewat", "Nanti"], rows, (1, 2, 3, 4)))
     body += f'<p class="muted small">Dihitung dari tanggal jatuh tempo, maksimal {WEEKS} minggu.</p>'
     return card("Selesai tepat waktu per minggu", body, "check")
 
 
 def render(d: TaskData) -> str:
-    html = heading("To-Do & Jadwal", tgl(d.today)) + _tiles(d)
+    html = heading("To-Do & Jadwal", tgl(d.today)) + _tiles(d) + more(TASK_PATH, "Cari & saring tugas")
     left = ""
     if d.overdue or d.overdue_older:
         body = _items(d.overdue, show_date=True) if d.overdue else ""

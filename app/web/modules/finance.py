@@ -20,11 +20,13 @@ from app.web.layout import (
     icon,
     item,
     item_list,
+    more,
     pill,
     table,
     tile,
     tiles,
 )
+from app.web.modules.search import TX_PATH, link
 
 EXPORT_FORM = (
     '<form class="row" method="get" action="/dashboard/export.csv">'
@@ -124,8 +126,13 @@ def _pace_card(d: FinanceData) -> str:
 def _budget_card(d: FinanceData) -> str:
     if not d.categories:
         return card("Anggaran per kategori", empty("Belum ada pengeluaran atau anggaran."), "wallet")
-    meters = "".join(charts.meter(c.name, c.spent, c.budget) for c in d.categories)
-    return card("Anggaran per kategori", meters, "wallet")
+    meters = "".join(
+        charts.meter(c.name, c.spent, c.budget,
+                     link(TX_PATH, kategori=c.id, dari=d.start, sampai=d.through, jenis="expense"))
+        for c in d.categories
+    )
+    return card("Anggaran per kategori", meters + '<p class="hint">Ketuk kategori untuk lihat transaksinya.</p>',
+                "wallet")
 
 
 def _daily_cards(d: FinanceData) -> str:
@@ -135,15 +142,27 @@ def _daily_cards(d: FinanceData) -> str:
     lines = charts.cumulative_lines(
         [_short(r.day) for r in d.daily], [r.cumulative for r in d.daily], [r.pace for r in d.daily])
     numbers = details("Lihat angkanya", table(["Tanggal", "Hari itu", "Kumulatif", "Jalur"], rows, (1, 2, 3)))
+    hrefs = [link(TX_PATH, dari=r.day, sampai=r.day, variabel="1") if r.amount is not None else None
+             for r in d.daily]
+    per_day = charts.daily_columns(points, hrefs=hrefs) + '<p class="hint">Ketuk hari untuk lihat transaksinya.</p>'
+    # Batang di HP terlalu kurus untuk jari: sediakan juga daftar hari dengan baris yang lega.
+    spent_days = [
+        item(f'<a href="{escape(link(TX_PATH, dari=r.day, sampai=r.day, variabel="1"))}">{tgl(r.day)}</a>',
+             trail_html=f'<span class="amount">{rp(r.amount)}</span>')
+        for r in reversed(done) if r.amount
+    ]
+    if spent_days:
+        per_day += details("Pilih hari dari daftar", item_list(spent_days))
     return (card("Kumulatif vs jalur anggaran", lines + numbers, "chart")
-            + card("Pengeluaran variabel per hari", charts.daily_columns(points), "calendar"))
+            + card("Pengeluaran variabel per hari", per_day, "calendar"))
 
 
 def _compare_card(d: FinanceData) -> str:
     bars = [
         charts.CycleBar(
             _short(h.start), h.spent, h.budget,
-            f"{rp(h.spent)} dari {rp(h.budget)}, {h.days} hari{' (berjalan)' if h.is_current else ''}")
+            f"{rp(h.spent)} dari {rp(h.budget)}, {h.days} hari{' (berjalan)' if h.is_current else ''}",
+            f"/dashboard/keuangan?c={h.cycle_id}")
         for h in d.history
     ]
     body = charts.cycle_columns(bars)
@@ -202,6 +221,7 @@ def render(view: View) -> str:
     if d is None:
         return (
             heading("Keuangan")
+            + more(TX_PATH, "Cari & saring transaksi")
             + card("Belum ada siklus",
                    '<p>Catat gaji lewat bot, mis. "gaji masuk 5.729.000", lalu jawab "ya".</p>', "wallet")
             + card("Unduh data", EXPORT_FORM, "download")
@@ -216,5 +236,6 @@ def render(view: View) -> str:
         _compare_card(d) + _allocation_card(d),
         card("5 pengeluaran terbesar", _tx_list(d.top), "star"),
     )
-    return html + columns(card("20 transaksi terakhir", _tx_list(d.recent), "list"),
+    recent = _tx_list(d.recent) + more(TX_PATH, "Cari & saring transaksi")
+    return html + columns(card("20 transaksi terakhir", recent, "list"),
                           card("Unduh data", EXPORT_FORM, "download"))

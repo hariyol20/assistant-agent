@@ -18,6 +18,7 @@ from app.web.layout import (
     icon,
     item,
     item_list,
+    more,
     table,
     tile,
     tiles,
@@ -119,15 +120,22 @@ def _trend(d: JobData) -> str:
 
 
 def _scores(d: JobData) -> str:
+    from app.web.modules.search import JOB_PATH, link
+
     points = [(label, n, f"Skor {label}") for label, n in d.score_bins]
-    return card("Sebaran skor", charts.count_columns(points, "Sebaran skor", "lowongan"), "chart")
+    hrefs = [link(JOB_PATH, skor_min=label.split("-")[0], skor_max=label.split("-")[1]) for label, _ in d.score_bins]
+    chart = charts.count_columns(points, "Sebaran skor", "lowongan", hrefs=hrefs)
+    return card("Sebaran skor", chart + '<p class="hint">Ketuk batang untuk lihat lowongannya.</p>', "chart")
 
 
 def _reasons(d: JobData) -> str:
     if not d.filter_reasons:
         return ""
+    from app.web.modules.search import JOB_PATH, link
+
     top = d.filter_reasons[0][1]
-    return card("Kenapa ditolak filter", "".join(charts.hbar(r, n, top) for r, n in d.filter_reasons), "list")
+    bars = "".join(charts.hbar(r, n, top, href=link(JOB_PATH, alasan=r)) for r, n in d.filter_reasons)
+    return card("Kenapa ditolak filter", bars + '<p class="hint">Ketuk alasan untuk lihat lowongannya.</p>', "list")
 
 
 def _health(view: View) -> str:
@@ -147,6 +155,8 @@ def _health(view: View) -> str:
 
 
 def render(view: View) -> str:
+    from app.web.modules.search import JOB_PATH
+
     d = view.data
     waiting = len(d.matches)
     summary = tiles(
@@ -156,6 +166,7 @@ def render(view: View) -> str:
         tile("Dilamar", str(len(d.board["applied"])), symbol="briefcase"),
         tile("Wawancara", str(len(d.board["interview"])), symbol="calendar"),
     )
+    summary += more(JOB_PATH, "Cari & saring lowongan")
     return (
         heading("Lowongan", "Rekomendasi saja: melamar tetap kamu yang lakukan.") + summary
         + columns(_matches(d), _board(d))

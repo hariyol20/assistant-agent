@@ -591,6 +591,15 @@ Tes parsing wajib (fungsi kode): 25rb=25000; 20k=20000; 2,5jt=2500000; 1,8jt=180
   Keterangan foto (caption) menang untuk deskripsi dan kategori. Foto tidak disimpan.
 - Uji nyata 9 Des dengan struk SINTETIS: total, tanggal, kategori benar (~2 detik). Struk asli: lihat status.
 
+## 11n. Dashboard interaktif (9 Des 2026; tanpa migrasi, tetap tanpa JavaScript dan hanya baca)
+- Halaman cari & saring (form GET): `/dashboard/keuangan/cari` (kata kunci, tanggal, kategori, jenis, urutan,
+  variabel saja; total keluar/masuk), `/dashboard/tugas/cari` (kata kunci, status, tanggal),
+  `/dashboard/lowongan/cari` (kata kunci, status, skor, tanggal ditemukan; yang ditolak filter disembunyikan
+  kecuali diminta). 50 baris per halaman. Nilai URL dibersihkan di `app/web/search_data.py`.
+- Grafik bisa diketuk = tautan biasa ke halaman cari yang sudah tersaring (anggaran per kategori, harian,
+  beban dan ketepatan tugas, sebaran skor, alasan ditolak; perbandingan siklus -> halaman siklus itu). CSP tidak
+  berubah. Tampilan dicek lebar 390 px dengan data contoh; belum di HP sungguhan.
+
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
 - Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python

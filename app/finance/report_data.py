@@ -27,6 +27,7 @@ class CategoryRow:
     spent: int
     budget: int
     previous: int = 0  # siklus sebelumnya sampai hari ke-N yang sama
+    id: int = 0  # untuk tautan ke transaksi kategori ini
 
 
 @dataclass
@@ -192,7 +193,7 @@ def finance_data(s: Session, cycles: list[BudgetCycle], cycle: BudgetCycle, toda
                 previous_spent[cid] = previous_spent.get(cid, 0) + amount
 
     categories = [
-        CategoryRow(cats[i].name, spent.get(i, 0), budget.get(i, 0), previous_spent.get(i, 0))
+        CategoryRow(cats[i].name, spent.get(i, 0), budget.get(i, 0), previous_spent.get(i, 0), i)
         for i in variable
         if spent.get(i, 0) or budget.get(i, 0) or previous_spent.get(i, 0)
     ]

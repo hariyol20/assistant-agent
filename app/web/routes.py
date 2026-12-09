@@ -19,8 +19,8 @@ from app.core.agent import job_sources
 from app.db import SessionFactory, get_session_factory
 from app.errors import log_error, resolve_factory
 from app.finance.export import ExportRequest, build_export
-from app.web import auth, layout
-from app.web.modules import account, finance, home, jobs, tasks
+from app.web import auth, layout, search_data
+from app.web.modules import account, finance, home, jobs, search, tasks
 
 COOKIE = "dash_sid"
 THEME_COOKIE = "dash_theme"  # preferensi tampilan saja, bukan rahasia
@@ -175,6 +175,36 @@ def jobs_page(request: Request, hari: str = "30", settings: Settings = Depends(g
         return _html(layout.page("Lowongan", "jobs", jobs.render(view), now, _theme(request)))
 
     return authed(request, settings, provider, "jobs", handle)
+
+
+@router.get("/keuangan/cari")
+def finance_search(request: Request, settings: Settings = Depends(get_settings),
+                   provider: FactoryProvider = Depends(get_session_factory)) -> Response:
+    def handle(s: Session, now: datetime, _: str) -> Response:
+        body = search.transactions(s, now, search_data.TxFilter.parse(request.query_params))
+        return _html(layout.page("Cari transaksi", "finance", body, now, _theme(request)))
+
+    return authed(request, settings, provider, "finance_search", handle)
+
+
+@router.get("/tugas/cari")
+def tasks_search(request: Request, settings: Settings = Depends(get_settings),
+                 provider: FactoryProvider = Depends(get_session_factory)) -> Response:
+    def handle(s: Session, now: datetime, _: str) -> Response:
+        body = search.tasks(s, now, search_data.TaskFilter.parse(request.query_params))
+        return _html(layout.page("Cari tugas", "tasks", body, now, _theme(request)))
+
+    return authed(request, settings, provider, "tasks_search", handle)
+
+
+@router.get("/lowongan/cari")
+def jobs_search(request: Request, settings: Settings = Depends(get_settings),
+                provider: FactoryProvider = Depends(get_session_factory)) -> Response:
+    def handle(s: Session, now: datetime, _: str) -> Response:
+        body = search.jobs(s, search_data.JobFilter.parse(request.query_params))
+        return _html(layout.page("Cari lowongan", "jobs", body, now, _theme(request)))
+
+    return authed(request, settings, provider, "jobs_search", handle)
 
 
 @router.get("/akun")

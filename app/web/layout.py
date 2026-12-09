@@ -138,6 +138,7 @@ background:var(--soft);color:var(--ink2);white-space:nowrap}
 .more{display:flex;justify-content:center;margin-top:12px;padding:10px;border-radius:12px;background:var(--soft);
 font-weight:600;font-size:14px}
 .more:hover{text-decoration:none;background:var(--accent-soft)}
+main>a.more{margin:0 0 12px}
 .empty{padding:14px;border-radius:14px;background:var(--soft);color:var(--ink2);text-align:center;font-size:14px}
 .notice{padding:10px 14px;border-radius:14px;background:var(--warn-soft);font-size:14px;margin:10px 0 0}
 
@@ -221,6 +222,24 @@ button.danger{background:var(--crit-soft);color:var(--ink)}
 button.block{width:100%}
 form{margin:0}
 form.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+
+/* saringan & pencarian */
+form.filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.filters label{display:flex;flex-direction:column;gap:4px;min-width:0;font-size:12px;color:var(--ink2);
+font-weight:600}
+.filters input,.filters select{width:100%;min-width:0;font-weight:400;color:var(--ink);font-size:15px}
+.filters .wide{grid-column:1/-1}
+.filters label.check{flex-direction:row;align-items:center;gap:8px;font-size:13px}
+.filters label.check input{width:18px}
+.filters .reset{text-align:center;font-size:13px}
+
+/* yang bisa diketuk: grafik dan meter menuju rincian */
+a.tap{display:block;color:inherit;border-radius:10px;margin:0 0 14px}
+a.tap:hover{text-decoration:none;background:var(--soft)}
+a.tap .meter{margin:0}
+svg .hit{fill:transparent}
+svg a:hover .hit,svg a:focus-visible .hit{fill:var(--accent-soft);opacity:.6}
+.hint{font-size:12px;color:var(--ink2);margin:6px 0 0}
 
 /* pilihan segmen */
 .chips{display:flex;gap:4px;overflow-x:auto;padding:4px;margin:0 0 14px;background:var(--surface);

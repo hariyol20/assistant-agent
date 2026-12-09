@@ -1,7 +1,8 @@
 """Grafik dashboard sebagai HTML/SVG buatan server (fungsi murni, tanpa JavaScript dan tanpa CDN).
 
 Warna lewat variabel CSS di layout.py (terang/gelap). Teks selalu di-escape; angka tiap grafik juga
-tersedia sebagai tabel di halaman. Tooltip memakai <title>.
+tersedia sebagai tabel di halaman. Tooltip memakai <title>. Bila diberi tautan, batang/meter bisa
+diketuk untuk membuka rinciannya (tautan biasa, tetap tanpa JavaScript).
 """
 
 from dataclasses import dataclass
@@ -43,7 +44,7 @@ def percent(part: float, whole: float) -> int:
     return round(100 * part / whole) if whole else 0
 
 
-def meter(label: str, spent: int, budget: int) -> str:
+def meter(label: str, spent: int, budget: int, href: str = "") -> str:
     """Terpakai vs anggaran satu kategori. >= 80% dan >= 100% diberi ikon + teks, bukan warna saja."""
     if budget <= 0:
         state, mark, share = "ok", "", 100 if spent else 0
@@ -61,19 +62,31 @@ def meter(label: str, spent: int, budget: int) -> str:
         foot = f"<span>{rp(spent)} dari {rp(budget)}</span><span>{tail}</span>"
     else:
         badge, foot = "", f"<span>{escape(note)}</span>"
-    return (
+    return _tap_block(href, (
         f'<div class="meter" title="{escape(label)}: {escape(note)}">'
         f'<div class="meter-head"><span>{mark}{escape(label)}</span>{badge}</div>'
         f'<div class="track"><div class="fill {state}" style="width:{share:.1f}%"></div></div>'
         f'<div class="meter-foot muted small">{foot}</div></div>'
-    )
+    ))
 
 
-def _frame(height: int, top_value: int, label: str) -> tuple[list[str], float, float]:
+def _tap_block(href: str, inner: str) -> str:
+    return f'<a class="tap" href="{escape(href)}">{inner}</a>' if href else inner
+
+
+def _tap(href: str | None, x: float, width: float, base: float, plot: float, inner: str, name: str) -> str:
+    """Seluruh lajur (bukan hanya batangnya) bisa diketuk."""
+    if not href:
+        return inner
+    return (f'<a href="{escape(href)}" aria-label="{escape(name)}"><rect class="hit" x="{x:.1f}" '
+            f'y="{base - plot:.1f}" width="{width:.1f}" height="{plot:.1f}"/>{inner}</a>')
+
+
+def _frame(height: int, top_value: int, label: str, linked: bool = False) -> tuple[list[str], float, float]:
     """Bingkai SVG + garis bantu. Mengembalikan (bagian, y_dasar, tinggi_plot)."""
     base = height - _BOTTOM
     plot = base - _TOP
-    out = [f'<svg class="chart" viewBox="0 0 {WIDTH} {height}" role="img" aria-label="{escape(label)}">']
+    out = [f'<svg class="chart" viewBox="0 0 {WIDTH} {height}" role="{"group" if linked else "img"}" aria-label="{escape(label)}">']
     for frac in (0, 0.5, 1):
         y = base - plot * frac
         cls = "axis" if frac == 0 else "grid"
@@ -96,19 +109,21 @@ def _column(x: float, width: float, base: float, height: float, cls: str, title:
     )
 
 
-def daily_columns(points: list[tuple[str, int | None]], label: str = "Pengeluaran per hari") -> str:
+def daily_columns(points: list[tuple[str, int | None]], label: str = "Pengeluaran per hari",
+                  hrefs: list[str | None] | None = None) -> str:
     """points: (label tanggal, nominal | None bila belum terjadi)."""
     if not points:
         return ""
     top = nice_max(max((v for _, v in points if v), default=0))
-    out, base, plot = _frame(170, top, label)
+    out, base, plot = _frame(170, top, label, linked=bool(hrefs))
     slot = (WIDTH - _LEFT - _RIGHT) / len(points)
     width = max(1.0, min(24.0, slot - 2))
     step = max(1, len(points) // 5)
     for i, (day, value) in enumerate(points):
         x = _LEFT + slot * i + (slot - width) / 2
-        if value:
-            out.append(_column(x, width, base, plot * value / top, "s1", f"{day}: {rp(value)}"))
+        column = _column(x, width, base, plot * value / top, "s1", f"{day}: {rp(value)}") if value else ""
+        href = hrefs[i] if hrefs else None
+        out.append(_tap(href, _LEFT + slot * i, slot, base, plot, column, f"{day}: {rp(value or 0)}"))
         if i % step == 0:
             out.append(f'<text class="tick" x="{x + width / 2:.1f}" y="{base + 13:.1f}" text-anchor="middle">'
                        f"{escape(day)}</text>")
@@ -155,29 +170,32 @@ def _count_max(value: int) -> int:
     return top + top % 2
 
 
-def hbar(label: str, value: int, top: int, note: str = "") -> str:
+def hbar(label: str, value: int, top: int, note: str = "", href: str = "") -> str:
     """Satu batang horizontal (corong, peringkat): panjang relatif terhadap `top`."""
     share = min(100.0, 100 * value / top) if top > 0 else 0
     tail = f" · {note}" if note else ""
-    return (
+    return _tap_block(href, (
         f'<div class="meter" title="{escape(label)}: {value}{escape(tail)}">'
         f'<div class="meter-head"><span>{escape(label)}</span> <b>{value}</b>'
         f'<span class="muted small">{escape(tail)}</span></div>'
         f'<div class="track"><div class="fill ok" style="width:{share:.1f}%"></div></div></div>'
-    )
+    ))
 
 
-def count_columns(points: list[tuple[str, int, str]], label: str = "Jumlah per hari", unit: str = "tugas") -> str:
+def count_columns(points: list[tuple[str, int, str]], label: str = "Jumlah per hari", unit: str = "tugas",
+                  hrefs: list[str | None] | None = None) -> str:
     """points: (label sumbu, jumlah, keterangan tooltip)."""
     if not points:
         return ""
     top = _count_max(max(v for _, v, _ in points))
-    out, base, plot = _frame(150, top, label)
+    out, base, plot = _frame(150, top, label, linked=bool(hrefs))
     slot = (WIDTH - _LEFT - _RIGHT) / len(points)
     width = max(1.0, min(24.0, slot - 4))
     for i, (tick, value, title) in enumerate(points):
         x = _LEFT + slot * i + (slot - width) / 2
-        out.append(_column(x, width, base, plot * value / top, "s1", f"{title}: {value} {unit}"))
+        column = _column(x, width, base, plot * value / top, "s1", f"{title}: {value} {unit}")
+        href = hrefs[i] if hrefs else None
+        out.append(_tap(href, _LEFT + slot * i, slot, base, plot, column, f"{title}: {value} {unit}"))
         out.append(f'<text class="tick" x="{x + width / 2:.1f}" y="{base + 13:.1f}" text-anchor="middle">'
                    f"{escape(tick)}</text>")
     out.append("</svg>")
@@ -185,17 +203,18 @@ def count_columns(points: list[tuple[str, int, str]], label: str = "Jumlah per h
 
 
 def stacked_columns(columns: list[tuple[str, list[int]]], series: list[tuple[str, str]],
-                    label: str = "Per minggu", unit: str = "tugas") -> str:
+                    label: str = "Per minggu", unit: str = "tugas", hrefs: list[str | None] | None = None) -> str:
     """columns: (label, nilai per seri); series: (nama, kelas warna) urut dari bawah. Legenda selalu ada."""
     if not columns:
         return ""
     top = _count_max(max(sum(values) for _, values in columns))
-    out, base, plot = _frame(180, top, label)
+    out, base, plot = _frame(180, top, label, linked=bool(hrefs))
     slot = (WIDTH - _LEFT - _RIGHT) / len(columns)
     width = min(24.0, slot * 0.6)
     for i, (tick, values) in enumerate(columns):
         x = _LEFT + slot * i + (slot - width) / 2
         y = base
+        start = len(out)
         present = [(v, name, cls) for v, (name, cls) in zip(values, series, strict=True) if v > 0]
         for n, (value, name, cls) in enumerate(present):
             height = plot * value / top
@@ -206,6 +225,8 @@ def stacked_columns(columns: list[tuple[str, list[int]]], series: list[tuple[str
                 out.append(f'<rect class="{cls}" x="{x:.1f}" y="{y - height + 2:.1f}" width="{width:.1f}" '
                            f'height="{max(height - 2, 1):.1f}"><title>{escape(title)}</title></rect>')
             y -= height
+        if hrefs and hrefs[i]:
+            out[start:] = [_tap(hrefs[i], _LEFT + slot * i, slot, base, plot, "".join(out[start:]), tick)]
         out.append(f'<text class="tick" x="{x + width / 2:.1f}" y="{base + 13:.1f}" text-anchor="middle">'
                    f"{escape(tick)}</text>")
     out.append("</svg>")
@@ -219,6 +240,7 @@ class CycleBar:
     spent: int
     budget: int
     note: str  # untuk tooltip
+    href: str = ""  # ketuk -> halaman siklus itu
 
 
 def cycle_columns(bars: list[CycleBar], label: str = "Perbandingan siklus") -> str:
@@ -226,13 +248,14 @@ def cycle_columns(bars: list[CycleBar], label: str = "Perbandingan siklus") -> s
     if not bars:
         return ""
     top = nice_max(max(max(b.spent, b.budget) for b in bars))
-    out, base, plot = _frame(180, top, label)
+    out, base, plot = _frame(180, top, label, linked=any(b.href for b in bars))
     slot = (WIDTH - _LEFT - _RIGHT) / len(bars)
     width = min(24.0, slot * 0.6)
     for i, b in enumerate(bars):
         center = _LEFT + slot * i + slot / 2
         height = plot * b.spent / top
-        out.append(_column(center - width / 2, width, base, height, "s1", f"{b.label}: {b.note}"))
+        column = _column(center - width / 2, width, base, height, "s1", f"{b.label}: {b.note}")
+        out.append(_tap(b.href, _LEFT + slot * i, slot, base, plot, column, f"{b.label}: {b.note}"))
         if b.budget:
             y = base - plot * b.budget / top
             out.append(f'<line class="mark" x1="{center - width / 2 - 5:.1f}" x2="{center + width / 2 + 5:.1f}" '
