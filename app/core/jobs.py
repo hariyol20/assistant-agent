@@ -58,6 +58,10 @@ log = logging.getLogger("assistant")
 DueJob = Callable[[Session, datetime], None]
 
 EVENING_AT = time(21, 0)  # pengingat catat pengeluaran
+NIGHT_AT = time(22, 0)  # tinjauan malam: tugas hari ini yang belum selesai
+NIGHT_FROM = time(21, 45)  # tick terakhir cron (~21.58) harus sudah memasukkannya: 15 menit lebih awal
+NIGHT_UNTIL = time(23, 30)  # tick telat dari pemicu lain masih boleh mengirim sampai sini
+OVERDUE_LIST_MAX = 5  # daftar tugas lewat di ringkasan pagi dan tinjauan malam
 JOB_DIGEST_AT = time(8, 0)  # digest lowongan Senin-Sabtu (PRD bagian 10)
 WEEKLY_AT = time(19, 0)  # rekap mingguan (Minggu)
 BACKUP_MODULES = ("finance", "tasks")  # cadangan CSV mingguan, dikirim setelah rekap Minggu
@@ -81,6 +85,7 @@ REMINDER_GRACE = timedelta(hours=1)  # pengingat yang telat (tick terlewat) masi
 # Satu jarak tick. Di Hobby tick datang ~13 menit setelah jadwal cron (:13/:28/:43/:58), jadi menunggu
 # sampai waktunya lewat membuat pengingat selalu telat; tick terakhir sebelum waktunya yang mengirim.
 REMINDER_EARLY = timedelta(minutes=15)
+SECOND_REMINDER = timedelta(minutes=10)  # pengingat kedua: ~10 menit sebelum jam tugas (tiba di tick terdekat)
 OVERNIGHT_LOOKBACK = timedelta(hours=9)  # pengingat malam hari (tanpa tick) ikut ringkasan pagi
 SENDING_STALE = timedelta(minutes=10)
 INCOME_LOOKBACK_DAYS = 10
@@ -216,6 +221,10 @@ def _reminder_key(t: Task) -> str:
     return f"reminder:{t.id}:{t.due_at.astimezone(UTC):%Y%m%dT%H%M}"
 
 
+def _reminder2_key(t: Task) -> str:
+    return f"reminder2:{t.id}:{t.due_at.astimezone(UTC):%Y%m%dT%H%M}"
+
+
 def _dur(delta: timedelta) -> str:
     mins = max(int(round(delta.total_seconds() / 60)), 1)
     h, m = divmod(mins, 60)
@@ -224,14 +233,16 @@ def _dur(delta: timedelta) -> str:
     return f"{h} jam {m} menit" if m else f"{h} jam"
 
 
-def reminder_text(t: Task, now: datetime, atts: list | None = None) -> str:
-    """Pengingat + link/catatan dan nama berkas tugas itu (berkasnya sendiri: ketik "lampiran <judul>")."""
+def reminder_text(t: Task, now: datetime, atts: list | None = None, second: bool = False) -> str:
+    """Pengingat + link/catatan dan nama berkas tugas itu (berkasnya sendiri: ketik "lampiran <judul>").
+    `second` = pengingat kedua (sudah dekat): ikon dan kata berbeda agar tidak tampak seperti salinan."""
     tm = hhmm(due_time(t))
     day = "" if t.due_date == today_wib(now) else f" ({tgl(t.due_date)})" if t.due_date else ""
     title = t.title + (" ❗" if t.priority == 1 else "")
     left = t.due_at - now
     if left.total_seconds() > 60:
-        head = f"⏰ {_dur(left)} lagi: {tm} {title}{day}"
+        head = (f"🔔 Tinggal {_dur(left)}: {tm} {title}{day}" if second
+                else f"⏰ {_dur(left)} lagi: {tm} {title}{day}")
     elif left.total_seconds() > -15 * 60:
         head = f"⏰ Sekarang: {tm} {title}{day}"
     else:
@@ -254,14 +265,24 @@ def queue_task_reminders(s: Session, now: datetime) -> None:
         )
     )
     for t in tasks:
-        remind_at = t.due_at - timedelta(minutes=max(t.remind_before_min or 0, 0))
-        if remind_at > now + REMINDER_EARLY or (t.created_at is not None and t.created_at >= t.due_at):
-            continue  # belum waktunya, atau tugas dicatat setelah jamnya lewat
-        late = now - t.due_at
-        if late > REMINDER_GRACE and not _overnight(s, remind_at):
-            continue  # tick terlewat lama di siang hari: sudah basi, jangan kirim
-        enqueue(s, "reminder", _reminder_key(t), reminder_text(t, now), remind_at,
-                important=t.priority == 1, ref_id=t.id)
+        lead = timedelta(minutes=max(t.remind_before_min or 0, 0))
+        remind_at = t.due_at - lead
+        created_after_due = t.created_at is not None and t.created_at >= t.due_at
+        if remind_at <= now + REMINDER_EARLY and not created_after_due:
+            late = now - t.due_at
+            if late <= REMINDER_GRACE or _overnight(s, remind_at):  # tick terlewat lama di siang hari: basi
+                enqueue(s, "reminder", _reminder_key(t), reminder_text(t, now), remind_at,
+                        important=t.priority == 1, ref_id=t.id)
+        # Pengingat kedua ~10 menit sebelum jam tugas, hanya bila pengingat pertamanya jauh lebih awal dan
+        # tugasnya sudah ada sejak sebelum itu. Jam tanpa tick (malam) dilewati: yang pertama sudah ikut ringkasan pagi.
+        second_at = t.due_at - SECOND_REMINDER
+        if (
+            lead >= SECOND_REMINDER + REMINDER_EARLY and second_at <= now + REMINDER_EARLY and now < t.due_at
+            and (t.created_at is None or t.created_at <= second_at - REMINDER_EARLY)
+            and not _overnight(s, second_at)
+        ):
+            enqueue(s, "reminder", _reminder2_key(t), reminder_text(t, now, second=True), second_at,
+                    important=t.priority == 1, ref_id=t.id)
 
 
 # --- producer: tagihan H-3, cek kiriman, laporan siklus ---------------------------
@@ -359,6 +380,56 @@ def queue_evening_nudge(s: Session, now: datetime) -> None:
     body = ("🌙 Hari ini belum ada catatan pengeluaran. Ada yang keluar? Ketik aja, mis. "
             "\"makan 25rb, parkir 2rb\". Kalau memang nggak jajan, abaikan aja 😄")
     enqueue(s, "evening", key, body, at_wib(today, EVENING_AT), expires_at=at_wib(today, quiet_hours(s)[0]))
+
+
+def overdue_lines(s: Session, today: date) -> list[str]:
+    """Tugas dari 1-7 hari lalu yang belum selesai: judul + tanggalnya (maks. 5), sisanya dihitung."""
+    late = _tasks_between(s, today - timedelta(days=CARRY_DAYS), today - timedelta(days=1), open_only=True)
+    if not late:
+        return []
+    lines = [f"⚠️ {len(late)} tugas yang lewat belum selesai:"]
+    lines += [block(t, None, show_date=True, today=today).replace(" ⚠️ lewat", "") for t in late[:OVERDUE_LIST_MAX]]
+    if len(late) > OVERDUE_LIST_MAX:
+        lines.append(f"…dan {len(late) - OVERDUE_LIST_MAX} lagi (ketik \"tugas yang belum selesai\").")
+    return lines
+
+
+def queue_night_review(s: Session, now: datetime) -> None:
+    """22.00: tinjauan malam. Masuk antrean sejak 21.45 supaya tick 21.58 (tick terakhir cron) mengirimnya
+    tepat sebelum 22.00. Penting = boleh menembus jam tenang bila tick telat. Isi disusun saat dikirim
+    (night_text); kosong = tidak dikirim."""
+    local, today = wib(now), today_wib(now)
+    if not (NIGHT_FROM <= local.time() < NIGHT_UNTIL):
+        return
+    enqueue(s, "night", f"night:{today.isoformat()}", PLACEHOLDER, at_wib(today, NIGHT_AT),
+            expires_at=at_wib(today, NIGHT_UNTIL), important=True)
+
+
+def night_text(s: Session, now: datetime) -> str | None:
+    """Tugas hari ini yang belum selesai + tugas lewat + pratinjau tugas besok. None bila ketiganya kosong."""
+    today = today_wib(now)
+    tomorrow = today + timedelta(days=1)
+    open_today = _tasks_between(s, today, today, open_only=True)
+    late = overdue_lines(s, today)
+    next_day = _tasks_between(s, tomorrow, tomorrow, open_only=True)
+    if not open_today and not late and not next_day:
+        return None
+    atts = attachments_for(s, [t.id for t in [*open_today, *next_day]])
+    lines = ["🌙 Tinjauan malam"]
+    if open_today:
+        lines.append(f"📋 {len(open_today)} tugas hari ini belum selesai:")
+        lines += [block(t, atts.get(t.id)) for t in open_today]
+    else:
+        lines.append("✅ Semua tugas hari ini sudah selesai.")
+    lines += late
+    if open_today or late:
+        lines.append("Sudah beres? Ketik \"<judul> selesai\". Belum sempat? \"pindahkan <judul> ke besok\".")
+    if next_day:
+        lines.append(f"📅 Besok ({tgl(tomorrow)}): {len(next_day)} tugas")
+        lines += [block(t, atts.get(t.id)) for t in next_day[:OVERDUE_LIST_MAX]]
+        if len(next_day) > OVERDUE_LIST_MAX:
+            lines.append(f"…dan {len(next_day) - OVERDUE_LIST_MAX} lagi (ketik \"tugas besok\").")
+    return "\n".join(lines)
 
 
 def weekly_text(s: Session, now: datetime) -> str:
@@ -463,10 +534,10 @@ def morning_text(s: Session, now: datetime, merged: list[OutboundQueue]) -> str:
         lines += [block(t, atts.get(t.id)) for t in tasks]
     else:
         lines.append("📋 Hari ini belum ada tugas.")
-    late = s.scalar(select(func.count()).select_from(Task).where(
-        Task.status == "open", Task.due_date >= today - timedelta(days=CARRY_DAYS), Task.due_date < today))
+    late = overdue_lines(s, today)
     if late:
-        lines.append(f"⚠️ {late} tugas yang lewat belum selesai (tanya \"hari ini ngapain aja?\" buat mindahin).")
+        lines += late
+        lines.append("   (tanya \"hari ini ngapain aja?\" buat mindahin ke hari ini)")
     cycle = current_cycle(s)
     if cycle is not None:
         st = compute_status(s, cycle, today)
@@ -519,6 +590,7 @@ JOBS: list[DueJob] = [
     queue_income_check,
     queue_cycle_report,
     queue_evening_nudge,
+    queue_night_review,
     queue_weekly_recap,
     queue_weekly_backup,
     queue_morning,
@@ -573,8 +645,10 @@ def _release(s: Session, ids: list[int]) -> None:
 
 def _reminder_still_valid(s: Session, item: OutboundQueue) -> Task | None:
     t = s.get(Task, item.ref_id) if item.ref_id else None
-    if t is None or t.status != "open" or t.due_at is None or _reminder_key(t) != item.dedup_key:
+    if t is None or t.status != "open" or t.due_at is None:
         return None
+    if item.dedup_key not in (_reminder_key(t), _reminder2_key(t)):
+        return None  # jam tugas dipindah: pengingat lama basi
     return t
 
 
@@ -597,7 +671,7 @@ def dispatch(s: Session, now: datetime, outbox: Outbox) -> int:
     s.execute(update(Q).where(Q.status == "pending", Q.expires_at.is_not(None), Q.expires_at <= now)
               .values(status="expired"))
     s.commit()
-    ripe = (Q.due_at <= now) | ((Q.kind == "reminder") & (Q.due_at <= now + REMINDER_EARLY))
+    ripe = (Q.due_at <= now) | (Q.kind.in_(("reminder", "night")) & (Q.due_at <= now + REMINDER_EARLY))
     items = list(s.scalars(select(Q).where(Q.status == "pending", ripe).order_by(Q.due_at, Q.id)))
     if holding(s, now):
         items = [i for i in items if i.important]  # sisanya ditahan untuk ringkasan pagi
@@ -609,7 +683,13 @@ def dispatch(s: Session, now: datetime, outbox: Outbox) -> int:
             if t is None:
                 i.status = "expired"
                 continue
-            i.body = reminder_text(t, now, attachments_for(s, [t.id]).get(t.id))
+            i.body = reminder_text(t, now, attachments_for(s, [t.id]).get(t.id), second=i.dedup_key.startswith("reminder2:"))
+        elif i.kind == "night":
+            text = night_text(s, now)
+            if text is None:  # semua beres: nggak perlu mengganggu
+                i.status = "expired"
+                continue
+            i.body = text
         live.append(i)
     s.commit()
 

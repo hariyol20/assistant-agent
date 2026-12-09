@@ -671,6 +671,23 @@ karakter deskripsi yang dilihat. Perbaikan di `app/jobs/score.py`:
 - Diuji dengan LLM sungguhan (contoh sintetis): 94 / 70 / 0 / 0 untuk analis junior, ilmuwan data, insinyur data,
   staf administrasi.
 
+## 11q. Tinjauan malam 22.00 dan daftar tugas lewat di ringkasan pagi (9 Des 2026; tanpa migrasi)
+- Latar: pengguna ingin pengingat harian muncul sebagai notifikasi pop-up di HP dan laptop. Popup dibuat oleh aplikasi Telegram
+  (bot hanya mengirim pesan biasa, tanpa `disable_notification`), jadi bagian server hanya memastikan pesannya ADA dan tepat waktu.
+- `queue_night_review` (kind `night`, `important=True`): masuk antrean sejak 21.45, jatuh tempo 22.00, dikirim lebih awal
+  seperti pengingat (`REMINDER_EARLY`), jadi tiba di tick ~21.58 (tick terakhir cron `*/15 5-21`; cron TIDAK diubah). Tick telat dari
+  pemicu lain masih boleh mengirim s.d. 23.30 (menembus jam tenang karena penting). Isi disusun saat kirim (`night_text`):
+  tugas hari ini yang belum selesai (+ link/berkas) dan tugas 1-7 hari lalu yang belum selesai; semua beres = tidak ada pesan
+  (baris `expired`). Pengingat catat pengeluaran 21.00 tidak berubah.
+- Ringkasan pagi kini menyebut JUDUL tugas yang lewat (maks. 5, + "…dan N lagi"), bukan hanya jumlahnya (`overdue_lines`).
+- Pratinjau besok: tinjauan malam menutup dengan "📅 Besok (...)": tugas open besok (maks. 5 + "…dan N lagi"). Pesan tetap dikirim
+  bila hari ini beres tetapi besok ada tugas; kosong semua = tidak dikirim.
+- Pengingat kedua (`reminder2:<task>:<due_at>`, kind `reminder`, teks "🔔 Tinggal N menit: ..."): ~10 menit sebelum jam tugas, tiba di
+  tick terdekat (dalam praktik 10-17 menit sebelumnya). Syarat: pengingat pertama minimal 25 menit sebelum jam tugas
+  (`remind_before_min` >= 25), tugas sudah dicatat sebelum `jam - 25 menit` (tugas dadakan cukup satu pengingat), jamnya bukan di
+  jam tanpa tick (malam), tugas belum lewat jamnya. Tugas dipindah/selesai/dihapus = kedaluwarsa (kunci memuat due_at).
+- Tes: `tests/test_night_review.py`; `test_pengingat_tugas_sekali` di `test_sprint4.py` diubah (kini ada pengingat kedua).
+
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
 - Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python

@@ -155,8 +155,11 @@ def test_pengingat_tugas_sekali(session_factory, box):
     [msg] = tick(session_factory, w(18, 13, 5), box)
     assert msg == "⏰ 55 menit lagi: 14.00 Meeting"
     assert tick(session_factory, w(18, 13, 20), box) == []
-    assert tick(session_factory, w(18, 13, 50), box) == []
+    # pengingat kedua (~10 menit sebelum jam tugas); detailnya di tests/test_night_review.py
+    assert tick(session_factory, w(18, 13, 50), box) == ["🔔 Tinggal 10 menit: 14.00 Meeting"]
+    assert tick(session_factory, w(18, 13, 58), box) == []
     assert statuses(session_factory)[f"reminder:{tid}:20261218T0700"] == "sent"
+    assert statuses(session_factory)[f"reminder2:{tid}:20261218T0700"] == "sent"
 
 
 def test_pengingat_dikirim_di_tick_sebelum_waktunya(session_factory, box):
@@ -211,7 +214,8 @@ def test_jam_tenang_ditahan_lalu_digabung_ke_ringkasan_pagi(session_factory, box
     tick(session_factory, w(18, 5, 0), box)
     add_task(session_factory, "Nonton", date(2026, 12, 18), time(23, 15))  # diingatkan 22.15
     add_task(session_factory, "Jemput", date(2026, 12, 19), time(6, 0))
-    late = tick(session_factory, w(18, 21, 45), box)  # tick terakhir cron: pengingat belum waktunya
+    # tick terakhir cron: pengingat belum waktunya (tinjauan malam 22.00 ikut terkirim, diuji di test_night_review)
+    late = [m for m in tick(session_factory, w(18, 21, 45), box) if "Tinjauan malam" not in m]
     assert len(late) == 1 and "catatan pengeluaran" in late[0]
     assert tick(session_factory, w(18, 22, 30), box) == []  # (tick eksternal) jam tenang: ditahan
     msgs = tick(session_factory, w(19, 5, 4), box)
