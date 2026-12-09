@@ -67,6 +67,7 @@ _ERROR_LABELS = {
     "agent": "balas pesan",
     "agent:file": "baca berkas",
     "agent:voice": "baca voice note",
+    "agent:struk": "baca struk",
     "webhook/telegram": "terima pesan",
     "internal/tick": "tick",
     "tick:dispatch": "kirim pesan terjadwal",

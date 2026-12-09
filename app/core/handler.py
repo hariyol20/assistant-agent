@@ -11,13 +11,15 @@ from app.core.voice import voice_to_text
 from app.db import SessionFactory, insert_ignore
 from app.errors import log_error
 from app.finance.export import parse_export_command, run_export
+from app.finance.receipt import MAX_IMAGE_BYTES, respond_receipt
 from app.llm.base import LLMProvider
 from app.llm.transcribe import GroqTranscriber
+from app.llm.vision import GroqVision
 from app.messaging.base import IncomingMessage, MessagingAdapter
 from app.models import MessageLog
 from app.web.commands import LINK_INTENT, LOG_PLACEHOLDER
 
-REPLY_UNSUPPORTED = "Maaf, jenis pesan ini belum didukung. Kirim teks atau voice note ya (atau CV dalam PDF)."
+REPLY_UNSUPPORTED = "Maaf, jenis pesan ini belum didukung. Kirim teks, voice note, atau foto struk ya (atau CV dalam PDF)."
 MAX_CV_BYTES = 5 * 1024 * 1024
 REPLY_ERROR = "Waduh, ada error di sisiku. Nggak ada yang berubah; coba kirim lagi ya."
 
@@ -30,6 +32,7 @@ def handle_incoming(
     llm: LLMProvider | None = None,
     now: datetime | None = None,
     transcriber: GroqTranscriber | None = None,
+    vision: GroqVision | None = None,
 ) -> str:
     """Proses satu pesan. Mengembalikan label hasil (untuk log dan tes)."""
     is_owner = not settings.setup_mode and msg.sender_id == settings.owner_telegram_id
@@ -44,7 +47,7 @@ def handle_incoming(
                 "channel": msg.channel,
                 "msg_id": msg.msg_id,
                 "direction": "in",
-                "body": msg.text if is_owner else None,
+                "body": (msg.text or msg.caption) if is_owner else None,
             },
             ["channel", "msg_id"],
         )
@@ -82,7 +85,18 @@ def handle_incoming(
 
     if voice_reply:
         intent, reply = "voice_failed", voice_reply
-    elif (text is None or not text.strip()) and msg.file_id:
+    elif msg.is_photo and msg.file_id:  # foto struk: tampilkan dulu, simpan setelah "ya"
+        try:
+            too_big = (msg.file_size or 0) > MAX_IMAGE_BYTES
+            intent, reply = respond_receipt(
+                session_factory, settings, msg.msg_id, msg.caption or "", msg.file_mime or "image/jpeg",
+                (lambda: None) if too_big else (lambda: adapter.download_file(msg.file_id, MAX_IMAGE_BYTES)),
+                vision, now or datetime.now(UTC),
+            )
+        except Exception as exc:
+            log_error(session_factory, settings, "agent:struk", exc, {"msg_id": msg.msg_id})
+            intent, reply = "error", REPLY_ERROR
+    elif(text is None or not text.strip()) and msg.file_id:
         try:
             too_big = msg.file_size is not None and msg.file_size > MAX_CV_BYTES
             intent, reply = respond_file(

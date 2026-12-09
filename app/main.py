@@ -30,6 +30,8 @@ from app.errors import log_error, resolve_factory  # noqa: E402
 from app.llm import build_llm  # noqa: E402
 from app.llm.base import LLMProvider  # noqa: E402
 from app.llm.transcribe import GroqTranscriber  # noqa: E402
+from app.llm.vision import DEFAULT_MODEL as DEFAULT_VISION_MODEL  # noqa: E402
+from app.llm.vision import GroqVision  # noqa: E402
 from app.messaging.base import MessagingAdapter  # noqa: E402
 from app.messaging.telegram import TelegramAdapter  # noqa: E402
 from app.models import TickLog  # noqa: E402
@@ -67,6 +69,13 @@ def get_transcriber(settings: Settings = Depends(get_settings)) -> GroqTranscrib
     return GroqTranscriber(key, client=_llm_client) if key else None
 
 
+def get_vision(settings: Settings = Depends(get_settings)) -> GroqVision | None:
+    """Baca foto struk (model preview: bisa diganti lewat VISION_MODEL)."""
+    key = settings.groq_api_key.get_secret_value()
+    model = settings.vision_model.strip() or DEFAULT_VISION_MODEL
+    return GroqVision(key, model, client=_llm_client) if key else None
+
+
 def get_job_search(settings: Settings = Depends(get_settings),
                    llm: LLMProvider | None = Depends(get_llm)) -> JobSearch | None:
     """Sumber lowongan untuk tick (Sprint 5). Gmail hanya bila alamat + App Password terisi."""
@@ -92,12 +101,15 @@ async def telegram_webhook(
     factory_provider: Callable[[], SessionFactory] = Depends(get_session_factory),
     llm: LLMProvider | None = Depends(get_llm),
     transcriber: GroqTranscriber | None = Depends(get_transcriber),
+    vision: GroqVision | None = Depends(get_vision),
 ) -> JSONResponse:
     raw_body = await request.body()
     if not adapter.verify_request(request.headers, raw_body):
         return JSONResponse({"ok": False}, status_code=401)
     # Proses SEBELUM membalas 200: serverless tidak menjamin kerja setelah respons.
-    await run_in_threadpool(_process_update, raw_body, settings, adapter, factory_provider, llm, transcriber)
+    await run_in_threadpool(
+        _process_update, raw_body, settings, adapter, factory_provider, llm, transcriber, vision
+    )
     # Selalu 200 agar Telegram tidak mengulang update tanpa henti; error ada di error_log.
     return JSONResponse({"ok": True})
 
@@ -109,6 +121,7 @@ def _process_update(
     factory_provider: Callable[[], SessionFactory],
     llm: LLMProvider | None = None,
     transcriber: GroqTranscriber | None = None,
+    vision: GroqVision | None = None,
 ) -> None:
     session_factory: SessionFactory | None = None
     update_id = None
@@ -119,7 +132,9 @@ def _process_update(
         update_id = payload.get("update_id")
         session_factory = factory_provider()
         for msg in adapter.parse_incoming(payload):
-            outcome = handle_incoming(session_factory, adapter, settings, msg, llm, transcriber=transcriber)
+            outcome = handle_incoming(
+                session_factory, adapter, settings, msg, llm, transcriber=transcriber, vision=vision
+            )
             log.info("update %s: %s", msg.msg_id, outcome)
     except Exception as exc:
         log_error(

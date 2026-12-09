@@ -498,7 +498,8 @@ def test_webhook_cv_pdf(make_client, fake_tg, session_factory):
     assert "Profil diperbarui dari CV" in reply and "Tableau" in reply
     assert "Tableau" in get_profile_db(session_factory).skills
     # Bukan PDF / kebesaran.
-    post_update(client, doc_update(502, name="foto.jpg", mime="image/jpeg"))
+    # (gambar sebagai file sekarang dibaca sebagai struk, lihat test_receipt.py)
+    post_update(client, doc_update(502, name="cv.docx", mime="application/msword"))
     assert "cuma bisa baca CV dalam PDF" in fake_tg.texts()[-1]
     post_update(client, doc_update(503, size=50 * 1024 * 1024))
     assert "kebesaran" in fake_tg.texts()[-1]

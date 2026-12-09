@@ -45,6 +45,21 @@ def split_text(text: str, limit: int = MAX_MESSAGE_LEN) -> list[str]:
     return chunks
 
 
+IMAGE_MIMES = ("image/jpeg", "image/png", "image/webp")
+PHOTO_MAX_BYTES = 3 * 1024 * 1024
+
+
+def _largest_photo(sizes: Any) -> dict[str, Any] | None:
+    """Telegram mengirim satu foto dalam beberapa ukuran: ambil yang terbesar yang masih wajar."""
+    if not isinstance(sizes, list):
+        return None
+    found = [p for p in sizes if isinstance(p, dict) and p.get("file_id")]
+    if not found:
+        return None
+    fits = [p for p in found if (p.get("file_size") or 0) <= PHOTO_MAX_BYTES]
+    return max(fits or found, key=lambda p: (p.get("width") or 0) * (p.get("height") or 0))
+
+
 class TelegramAdapter(MessagingAdapter):
     channel = "telegram"
 
@@ -77,7 +92,11 @@ class TelegramAdapter(MessagingAdapter):
         sender = message.get("from") or {}
         text = message.get("text")
         voice = message.get("voice") if isinstance(message.get("voice"), dict) else None
-        doc = voice or (message.get("document") if isinstance(message.get("document"), dict) else {})
+        photo = _largest_photo(message.get("photo"))
+        doc = voice or photo or (message.get("document") if isinstance(message.get("document"), dict) else {})
+        mime = "image/jpeg" if photo else str(doc.get("mime_type") or "")[:100] or None
+        is_photo = voice is None and mime in IMAGE_MIMES  # foto biasa, atau gambar dikirim sebagai file
+        caption = message.get("caption")
         return [
             IncomingMessage(
                 channel=self.channel,
@@ -88,10 +107,12 @@ class TelegramAdapter(MessagingAdapter):
                 is_private=chat.get("type") == "private",
                 file_id=str(doc["file_id"]) if doc.get("file_id") else None,
                 file_name=str(doc.get("file_name") or "")[:200] or None,
-                file_mime=str(doc.get("mime_type") or "")[:100] or None,
+                file_mime=mime,
                 file_size=int(doc["file_size"]) if isinstance(doc.get("file_size"), int) else None,
                 is_voice=voice is not None,
                 duration=voice["duration"] if voice and isinstance(voice.get("duration"), int) else None,
+                is_photo=is_photo,
+                caption=caption[:200] if isinstance(caption, str) else None,
             )
         ]
 

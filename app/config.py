@@ -38,6 +38,7 @@ class Settings(BaseSettings):
     groq_api_key: SecretStr = SecretStr("")
     gemini_api_key: SecretStr = SecretStr("")
     llm_timeout_seconds: float = 15.0
+    vision_model: str = ""  # model baca foto struk; kosong = bawaan (app/llm/vision.py)
 
     # Lowongan (Sprint 5). Gmail lewat IMAP + App Password, dibaca READ-ONLY oleh kode.
     gmail_address: str = ""

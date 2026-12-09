@@ -973,6 +973,11 @@ def resolve_pending(ctx: Ctx, text: str) -> PendingOutcome:
 
         return resolve_task_pending(ctx, kind, payload, text)
 
+    if kind == "receipt":
+        from app.finance.receipt import resolve_receipt
+
+        return resolve_receipt(ctx, payload, text)
+
     if kind == "clarify_amount":
         drafts = [Draft.from_json(d) for d in payload["drafts"]]
         amounts = find_amounts(text)

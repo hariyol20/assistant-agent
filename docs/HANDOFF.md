@@ -583,6 +583,14 @@ Tes parsing wajib (fungsi kode): 25rb=25000; 20k=20000; 2,5jt=2500000; 1,8jt=180
 - Kuota (docs Groq, tabel batas tidak berlabel jelas free/developer): ~20 permintaan/menit, 2.000/hari.
 - Akurasi dengan suara asli BELUM diuji (hanya tes dengan transkripsi tiruan).
 
+## 11m. Scan struk (K-10, 9 Des 2026; tanpa migrasi)
+- Foto (atau gambar sebagai file, <= 3 MB) dibaca Groq `qwen/qwen3.8-27b` (PREVIEW; ganti lewat `VISION_MODEL`).
+  Satu struk = satu pengeluaran (total). Bot menampilkan hasil dulu; disimpan hanya setelah "ya". Balasan
+  nominal ("45rb") atau kategori ("makan") mengoreksi; pesan lain membatalkan; kedaluwarsa 30 menit (pending).
+- Kode memvalidasi total (`parse_amount`) dan tanggal (maks. 31 hari ke belakang, selain itu hari ini).
+  Keterangan foto (caption) menang untuk deskripsi dan kategori. Foto tidak disimpan.
+- Uji nyata 9 Des dengan struk SINTETIS: total, tanggal, kategori benar (~2 detik). Struk asli: lihat status.
+
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
 - Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python

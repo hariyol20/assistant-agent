@@ -23,6 +23,9 @@ class IncomingMessage:
     # Voice note: file_id menunjuk rekaman; duration dalam detik.
     is_voice: bool = False
     duration: int | None = None
+    # Foto (struk): file_id menunjuk gambar; caption = keterangan yang diketik pengguna.
+    is_photo: bool = False
+    caption: str | None = None
 
 
 class MessagingAdapter(ABC):
