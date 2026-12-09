@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session
 from app.db import insert_ignore
 from app.finance.bills import active_bills, bill_state, state_text
 from app.finance.cycle import MIN_CYCLE_DAYS, cycle_days
+from app.finance.export import ExportFile, ExportRequest, build_export
 from app.finance.fmt import WIB, rp, rp_round, tgl, today_wib
 from app.finance.service import (
     Ctx,
@@ -44,7 +45,7 @@ from app.finance.service import (
     spending_by_category,
 )
 from app.messaging.base import MessagingAdapter
-from app.models import MessageLog, OutboundQueue, Task, Transaction
+from app.models import ErrorLog, MessageLog, OutboundQueue, Task, Transaction
 from app.tasks.service import SERIES_COUNT, _line, _list_week, _tasks_between, due_time, hhmm, to_due_at
 from app.when import next_occurrence
 
@@ -58,6 +59,19 @@ DueJob = Callable[[Session, datetime], None]
 EVENING_AT = time(21, 0)  # pengingat catat pengeluaran
 JOB_DIGEST_AT = time(8, 0)  # digest lowongan Senin-Sabtu (PRD bagian 10)
 WEEKLY_AT = time(19, 0)  # rekap mingguan (Minggu)
+BACKUP_MODULES = ("finance", "tasks")  # cadangan CSV mingguan, dikirim setelah rekap Minggu
+BACKUP_KEEP_TRYING = timedelta(days=2)
+ERROR_WINDOW = timedelta(hours=24)  # error yang dilaporkan di ringkasan pagi
+LLM_ERROR_NOISE = 5  # error LLM sesekali (bot pakai pola kode) baru dilaporkan bila sebanyak ini
+_ERROR_LABELS = {
+    "agent": "balas pesan",
+    "agent:file": "baca berkas",
+    "webhook/telegram": "terima pesan",
+    "internal/tick": "tick",
+    "tick:dispatch": "kirim pesan terjadwal",
+    "tick:jobs_gmail": "ambil email lowongan",
+    "tick:jobs_api": "sumber lowongan",
+}
 BILL_LOOKAHEAD_DAYS = 3  # ringkasan pagi: tagihan dalam 3 hari ke depan
 CARRY_DAYS = 7
 REMINDER_GRACE = timedelta(hours=1)  # pengingat yang telat (tick terlewat) masih dikirim s.d. 1 jam lewat
@@ -385,6 +399,45 @@ def queue_weekly_recap(s: Session, now: datetime) -> None:
         enqueue(s, "weekly", key, weekly_text(s, now), at_wib(today, WEEKLY_AT))
 
 
+def queue_weekly_backup(s: Session, now: datetime) -> None:
+    """Cadangan mingguan (Minggu, jam rekap): satu baris antrean per berkas, jadi bila berkas kedua gagal,
+    yang pertama tidak terkirim ulang. CSV dibuat saat dikirim (dispatch)."""
+    local, today = wib(now), today_wib(now)
+    if today.weekday() != 6 or local.time() < WEEKLY_AT or not daytime(s, now):
+        return
+    due = at_wib(today, WEEKLY_AT)
+    for module in BACKUP_MODULES:
+        enqueue(s, "backup", f"backup:{module}:{today.isoformat()}", PLACEHOLDER, due,
+                expires_at=due + BACKUP_KEEP_TRYING)
+
+
+def error_note(s: Session, now: datetime) -> str | None:
+    """Satu baris untuk ringkasan pagi bila ada error 24 jam terakhir. Hanya nama bagian + jumlah
+    (isi error tetap di error_log)."""
+    rows = s.execute(
+        select(ErrorLog.where_, func.count())
+        .where(ErrorLog.created_at > now - ERROR_WINDOW)
+        .group_by(ErrorLog.where_)
+    ).all()
+    counts: dict[str, int] = {}
+    llm = 0
+    for where, n in rows:
+        where = where or "?"
+        if where.startswith("llm"):
+            llm += n
+            continue
+        label = "dashboard" if where.startswith("web:") else _ERROR_LABELS.get(where, where)
+        counts[label] = counts.get(label, 0) + n
+    if llm >= LLM_ERROR_NOISE:
+        counts["AI (Groq)"] = llm
+    if not counts:
+        return None
+    ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    top = ", ".join(f"{label} {n}×" for label, n in ranked[:3]) + (", dll." if len(ranked) > 3 else "")
+    return (f"🛠️ Ada {sum(counts.values())} error dalam 24 jam terakhir: {top}. "
+            "Kalau muncul terus, minta Claude cek error_log.")
+
+
 def queue_morning(s: Session, now: datetime) -> None:
     """T-06: ringkasan pagi sekali sehari (isi disusun saat dikirim, lihat morning_text)."""
     today = today_wib(now)
@@ -424,7 +477,10 @@ def morning_text(s: Session, now: datetime, merged: list[OutboundQueue]) -> str:
     if bills:
         lines.append(f"🏠 Tagihan {BILL_LOOKAHEAD_DAYS} hari ke depan:")
         lines += bills
-    extra = [m.body for m in merged if m.kind != "bill"]  # tagihan sudah ada di bagian atas
+    note = error_note(s, now)
+    if note:
+        lines.append(note)
+    extra =[m.body for m in merged if m.kind != "bill"]  # tagihan sudah ada di bagian atas
     if extra:
         lines.append("")
         lines.append("🔔 Juga:")
@@ -457,6 +513,7 @@ JOBS: list[DueJob] = [
     queue_cycle_report,
     queue_evening_nudge,
     queue_weekly_recap,
+    queue_weekly_backup,
     queue_morning,
     queue_job_digest,
 ]
@@ -476,6 +533,15 @@ class Outbox:
             s, MessageLog.__table__,
             {"channel": self.adapter.channel, "msg_id": f"out:{ids[0] if ids else kind}", "direction": "out",
              "body": body, "intent": f"proactive:{kind}"},
+            ["channel", "msg_id"],
+        )
+
+    def send_file(self, s: Session, kind: str, file: ExportFile, caption: str) -> None:
+        msg_id = self.adapter.send_document(self.chat_id, file.filename, file.data, caption)
+        insert_ignore(
+            s, MessageLog.__table__,
+            {"channel": self.adapter.channel, "msg_id": f"out:{msg_id or file.filename}", "direction": "out",
+             "body": f"[berkas {file.filename}]", "intent": f"proactive:{kind}"},
             ["channel", "msg_id"],
         )
 
@@ -503,6 +569,17 @@ def _reminder_still_valid(s: Session, item: OutboundQueue) -> Task | None:
     if t is None or t.status != "open" or t.due_at is None or _reminder_key(t) != item.dedup_key:
         return None
     return t
+
+
+def _send_backup(s: Session, now: datetime, outbox: Outbox, item: OutboundQueue) -> bool:
+    """Kirim satu berkas cadangan. False bila modul itu belum punya data (tidak ada yang dikirim)."""
+    module = item.dedup_key.split(":")[1]
+    result = build_export(s, ExportRequest(module, "all"), now)
+    if isinstance(result, str):
+        return False
+    outbox.send_file(s, "backup", result, "💾 Cadangan mingguan. " + result.caption)
+    item.body = result.filename
+    return True
 
 
 def dispatch(s: Session, now: datetime, outbox: Outbox) -> int:
@@ -549,17 +626,22 @@ def dispatch(s: Session, now: datetime, outbox: Outbox) -> int:
                 m.status, m.merged_into, m.sent_at = "merged", morning.id, now
             s.commit()
             sent += 1
-    for i in rest:
+    # Berkas cadangan paling akhir: bila gagal terus, pesan lain tidak ikut tertahan.
+    for i in sorted(rest, key=lambda item: item.kind == "backup"):
         if not _claim(s, [i.id], now):
             continue
         try:
-            outbox.send(s, i.kind, i.body)
+            if i.kind == "backup":
+                delivered = _send_backup(s, now, outbox, i)
+            else:
+                outbox.send(s, i.kind, i.body)
+                delivered = True
         except Exception:
             _release(s, [i.id])
             raise
-        i.status, i.sent_at = "sent", now
+        i.status, i.sent_at = ("sent" if delivered else "expired"), now
         s.commit()
-        sent += 1
+        sent += delivered
     return sent
 
 

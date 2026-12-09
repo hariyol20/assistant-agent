@@ -28,7 +28,9 @@ class FakeAdapter(MessagingAdapter):
 
     def __init__(self) -> None:
         self.sent: list[str] = []
+        self.docs: list[tuple[str, bytes, str]] = []  # (nama berkas, isi, caption)
         self.fail = False
+        self.fail_docs = False
 
     def verify_request(self, headers, raw_body):  # pragma: no cover
         return True
@@ -41,6 +43,12 @@ class FakeAdapter(MessagingAdapter):
             raise RuntimeError("telegram mati")
         self.sent.append(text)
         return [str(len(self.sent))]
+
+    def send_document(self, recipient_id, filename, data, caption=""):
+        if self.fail or self.fail_docs:
+            raise RuntimeError("telegram mati")
+        self.docs.append((filename, data, caption))
+        return f"doc{len(self.docs)}"
 
 
 @pytest.fixture

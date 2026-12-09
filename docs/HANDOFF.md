@@ -563,6 +563,16 @@ Tes parsing wajib (fungsi kode): 25rb=25000; 20k=20000; 2,5jt=2500000; 1,8jt=180
   (`GET /dashboard/tema/<terang|gelap|otomatis>` menyimpan cookie `dash_theme` 1 tahun; tanpa login, hanya preferensi tampilan;
   kembali ke halaman asal hanya bila Referer-nya halaman dashboard sendiri).
 
+## 11k. Cadangan mingguan, laporan error, tes lokal (9 Des 2026; tanpa migrasi)
+- Cadangan: Minggu sejak 19.00 (setelah rekap) bot mengirim CSV transaksi (semua, tanpa yang dihapus) dan tugas
+  lewat `send_document`. Satu baris `outbound_queue` per berkas (`backup:<modul>:<tgl>`, dicoba s.d. 2 hari),
+  dikirim paling akhir agar kegagalannya tidak menahan pesan lain. Modul tanpa data dilewati. Lowongan tidak ikut.
+  Isi berkas keuangan berada di chat Telegram (bukan E2E), sama seperti perintah "ekspor csv".
+- Ringkasan pagi menambah satu baris bila ada `error_log` 24 jam terakhir: nama bagian + jumlah saja (isi error
+  tidak dikirim). Error LLM sesekali diabaikan (< 5, karena bot jatuh ke pola kode). Keterbatasan: bila tick mati
+  total, tidak ada pesan sama sekali (ringkasan pagi yang tidak datang = tanda bahaya).
+- Tes: `scripts/test_local.ps1` memakai PostgreSQL lokal (binari di `%USERPROFILE%\pgsql-test`).
+
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
 - Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python

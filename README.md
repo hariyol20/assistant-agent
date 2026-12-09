@@ -101,6 +101,20 @@ Baris `[tes] database: postgres-dev` berarti tes berjalan di branch dev. Tanpa
 revisi Alembic dev sama dengan head; kalau belum, jalankan migrasi dev dulu. Dari laptop tes
 makan waktu ~10 menit karena tiap query bolak-balik ke Neon di Ohio (~300 ms).
 
+#### Tes cepat dengan PostgreSQL lokal (disarankan)
+
+Sekali saja: unduh binari resmi `postgresql-18.*-windows-x64-binaries.zip` dari
+get.enterprisedb.com (versi mayor sama dengan Neon) dan ekstrak sehingga ada
+`%USERPROFILE%\pgsql-test\pgsql\bin\pg_ctl.exe`. Tanpa instalasi dan tanpa service. Lalu:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\test_local.ps1
+```
+
+Skrip membuat database tes, menyalakan server di 127.0.0.1:54329, menjalankan migrasi dan pytest,
+lalu mematikan server. Argumen diteruskan ke pytest. Baris `[tes] database: postgres-lokal`
+menandakan tes tidak memakai Neon. Hapus folder `pgsql-test` kapan saja kalau tidak dipakai.
+
 ### 4. Migrasi produksi (sekali)
 
 ```powershell

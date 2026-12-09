@@ -25,6 +25,7 @@ docs/HANDOFF.md. Kalau ada yang bertentangan, HANDOFF menang atas PRD v0.3.
   (skill/posisi/preferensi) boleh dikirim, selalu lewat tool yang hanya MELAPORKAN data (tanpa tool tulis)
   dan hasilnya divalidasi kode.
 - Setiap perubahan data dicatat di action_log (undo per pesan); transaksi hanya soft delete.
-- Tes: `.\.venv\Scripts\python.exe -m pytest`, berjalan di branch Neon dev (TEST_DATABASE_URL,
-  skema dari migrasi: migrasi dev dulu). Tanpa cadangan SQLite. Jangan pernah terhadap produksi.
+- Tes: `powershell -ExecutionPolicy Bypass -File scripts\test_local.ps1` (PostgreSQL lokal, cepat;
+  migrasi database tes otomatis). Cadangan: `.\.venv\Scripts\python.exe -m pytest` ke branch Neon dev
+  (TEST_DATABASE_URL di .env; migrasi dev dulu; lambat). Tanpa SQLite. Jangan pernah terhadap produksi.
 - Migrasi: `alembic -x target=dev upgrade head` (dev) atau `alembic upgrade head` (produksi).

@@ -71,7 +71,8 @@ def session_factory() -> Iterator[sessionmaker[Session]]:
     head = _alembic_head()
     if version != head:
         pytest.exit(f"DB dev di revisi {version}, head {head}. Jalankan: alembic -x target=dev upgrade head", 2)
-    print("\n[tes] database: postgres-dev")
+    where = "postgres-lokal" if engine.url.host in ("127.0.0.1", "localhost") else "postgres-dev"
+    print(f"\n[tes] database: {where}")
     yield sessionmaker(bind=engine, expire_on_commit=False)
     engine.dispose()
 
