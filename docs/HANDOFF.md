@@ -605,6 +605,17 @@ Tes parsing wajib (fungsi kode): 25rb=25000; 20k=20000; 2,5jt=2500000; 1,8jt=180
   beban dan ketepatan tugas, sebaran skor, alasan ditolak; perbandingan siklus -> halaman siklus itu). CSP tidak
   berubah. Tampilan dicek lebar 390 px dengan data contoh; belum di HP sungguhan.
 
+## 11o. Perbaikan to-do dari kejadian nyata (9 Des 2026; tanpa migrasi, tanpa ubah prompt/tool LLM)
+- Tugas berjudul angka ("2") kini bisa dicari/dihapus/diselesaikan (kata 1 karakter yang angka tidak lagi dibuang);
+  judul yang persis sama menang atas yang hanya mengandung; penanda daftar bot "(tanpa tanggal)" dipahami.
+- Jawaban atas "Ada N tugas yang cocok" boleh banyak nomor: "2 dan 3", "1,3", "semua" (`tasks.service.parse_picks`);
+  nomor di luar daftar membatalkan pertanyaan. Satu "undo" membatalkan semuanya.
+- Judul tanpa satu huruf pun (mis. "2") tidak dicatat sebagai tugas (`agent._add_task`).
+- Aksi baru `note`: "untuk tugas X tambahkan link/catatan: ..." atau "tambahkan catatan ... ke tugas X" menempel ke tugas
+  yang ADA (dikenali kode sebelum LLM: `tasks.parsing.match_task_note`, `tasks.service.note_route`), ditambahkan di bawah
+  catatan lama (maks. 1.000 karakter), bisa di-undo. Dulu permintaan ini membuat tugas baru yang kembar.
+- Tes: `tests/test_task_fixes.py`.
+
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
 - Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python

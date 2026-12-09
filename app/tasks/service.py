@@ -18,7 +18,7 @@ from app.finance.fmt import WIB, rp, tgl
 from app.finance.parsing import normalize, yes_no
 from app.finance.service import UNDO_HINT, Ctx, PendingOutcome, _jsonable, log_action, set_pending
 from app.models import ActionLog, Category, Task, Transaction
-from app.tasks.parsing import TaskDraft, default_date_for_time
+from app.tasks.parsing import MAX_NOTES, TaskDraft, default_date_for_time, match_task_note
 from app.when import When, next_occurrence, parse_when, rule_label
 
 # Berapa kejadian tugas berulang yang dibuat di depan. Perpanjangan otomatis: Sprint 4 (tick).
@@ -276,31 +276,42 @@ _STOP = {
 }
 
 
+_UNDATED_RE = re.compile(r"(?<!\w)tanpa\s+(?:tanggal|tgl)(?!\w)", re.IGNORECASE)
+
+
 def _target_words(target: str, today: date) -> tuple[list[str], date | None]:
-    """Kata kunci judul + tanggal (bila target menyebut tanggal: "meeting besok")."""
+    """Kata kunci judul + tanggal (bila target menyebut tanggal: "meeting besok"). Judul yang hanya
+    angka ("2") tetap dipakai sebagai kata kunci."""
     w = parse_when(target, today, prefer_past=False)
     text = target
     for st, en in sorted(w.spans, reverse=True):
         text = text[:st] + " " + text[en:]
-    words = [x for x in re.findall(r"\w+", normalize(text)) if len(x) >= 2 and x not in _STOP]
+    words = [x for x in re.findall(r"\w+", normalize(text)) if (len(x) >= 2 or x.isdigit()) and x not in _STOP]
     return words, w.date
 
 
 def find_task_candidates(s: Session, target: str, today: date, statuses: tuple[str, ...]) -> list[Task]:
-    words, on_date = _target_words(target, today)
+    # "2 (tanpa tanggal)": penanda yang dipakai daftar bot untuk tugas tanpa tanggal.
+    undated = bool(_UNDATED_RE.search(target))
+    words, on_date = _target_words(_UNDATED_RE.sub(" ", target), today)
     base = select(Task).where(
         Task.status.in_(statuses),
         or_(Task.due_date.is_(None), Task.due_date >= today - timedelta(days=60)),
     )
     if on_date is not None:
         base = base.where(Task.due_date == on_date)
+    elif undated:
+        base = base.where(Task.due_date.is_(None))
     if not words:
-        if on_date is None:
+        if on_date is None and not undated:
             return []
         return sorted(s.scalars(base), key=_sort_key)
     hits = list(s.scalars(base.where(*[Task.title.icontains(w, autoescape=True) for w in words])))
     if not hits:
         hits = list(s.scalars(base.where(or_(*[Task.title.icontains(w, autoescape=True) for w in words]))))
+    if len(hits) > 1:  # judul yang persis sama dengan yang disebut menang ("2" vs "Meeting 2")
+        exact = [t for t in hits if normalize(t.title) == " ".join(words)]
+        hits = exact or hits
     return sorted(hits, key=_sort_key)
 
 
@@ -325,33 +336,44 @@ def _pick(cands: list[Task], today: date) -> Task | list[Task] | None:
 
 def update_task(
     ctx: Ctx, target: str, action: str, when: When | None = None, all_series: bool = False,
-    task_id: int | None = None,
+    task_id: int | None = None, notes: str | None = None,
 ) -> str:
     s, today = ctx.session, ctx.today
-    if action not in ("done", "reschedule", "delete", "reopen"):
+    if action not in ("done", "reschedule", "delete", "reopen", "note"):
         return 'Mau diapain tugasnya? Mis. "meeting udah selesai", "pindahin meeting ke besok", "hapus tugas meeting".'
     if task_id is not None:
         found: Task | list[Task] | None = s.get(Task, task_id)
     else:
         statuses = ("done",) if action == "reopen" else ("open",)
         found = _pick(find_task_candidates(s, target, today, statuses), today)
-        if found is None and action == "delete":  # tugas yang sudah selesai juga boleh dihapus
+        if found is None and action in ("delete", "note"):  # tugas yang sudah selesai juga boleh
             found = _pick(find_task_candidates(s, target, today, ("done",)), today)
     if found is None:
         return f'Hmm, nggak nemu tugas "{target.strip()}". Coba sebut judulnya, atau cek "tugas yang belum selesai".'
     if isinstance(found, list):
         set_pending(ctx, "task_pick", {
-            "ids": [t.id for t in found], "action": action, "all_series": all_series,
+            "ids": [t.id for t in found], "action": action, "all_series": all_series, "notes": notes,
             "date": when.date.isoformat() if when and when.date else None,
             "time": when.time.strftime("%H:%M") if when and when.time else None,
         })
-        verb = {"done": "ditandai selesai", "reschedule": "dipindah", "delete": "dihapus", "reopen": "dibuka lagi"}
+        verb = {"done": "ditandai selesai", "reschedule": "dipindah", "delete": "dihapus", "reopen": "dibuka lagi",
+                "note": "ditambahi catatan"}
         lines = [f"Ada {len(found)} tugas yang cocok. Yang mana mau {verb[action]}?"]
         lines += [f"{i}. {t.title} ({when_text(t.due_date, due_time(t))})" for i, t in enumerate(found, 1)]
-        lines.append("Balas nomornya ya.")
+        lines.append('Balas nomornya ya (boleh lebih dari satu, mis. "1 dan 3", atau "semua").')
         return "\n".join(lines)
     t = found
     label = f"{t.title} ({when_text(t.due_date, due_time(t))})"
+    if action == "note":
+        if not notes:
+            return 'Catatannya apa? Mis. "untuk tugas meeting tambahkan catatan: bawa laptop".'
+        if notes in (t.notes or ""):
+            return f"Catatan itu sudah ada di {label}."
+        before = task_snapshot(t)
+        t.notes = (f"{t.notes}\n{notes}" if t.notes else notes)[:MAX_NOTES]
+        s.flush()
+        log_action(ctx, "task", t.id, "update", before, task_snapshot(t))
+        return f"📝 Catatan ditambahkan ke: {label}\n   📝 {notes}\n{UNDO_HINT}"
     if action == "done":
         if t.status == "done":
             return f"{label} memang sudah selesai."
@@ -413,6 +435,15 @@ def before_date(snapshot: dict[str, Any]) -> date | None:
     return date.fromisoformat(v) if v else None
 
 
+def note_route(ctx: Ctx, text: str) -> tuple[str, str] | None:
+    """"Untuk tugas X tambahkan link/catatan ...": tempel ke tugas yang sudah ada (tanpa LLM, jadi tidak
+    pernah menjadi tugas baru yang kembar)."""
+    m = match_task_note(text)
+    if m is None:
+        return None
+    return "update_task", update_task(ctx, m.target, "note", notes=m.notes)
+
+
 # --- undo & pertanyaan tertunda ---------------------------------------------------
 
 
@@ -433,6 +464,22 @@ def revert_task(s: Session, a: ActionLog) -> str | None:
     return f"• {t.title} dikembalikan ({when_text(t.due_date, due_time(t))}, {status})"
 
 
+_PICK_RE = re.compile(r"\s*(?:no\.?\s*|nomor\s*|yang\s+)?(?P<n>\d(?:\s*(?:,|dan|&|sama|\+|-)?\s*\d)*)\s*", re.I)
+_PICK_ALL_RE = re.compile(r"\s*(?:semua(?:nya)?|dua-?duanya|kedua(?:nya)?|keduanya)\s*", re.I)
+
+
+def parse_picks(text: str, count: int) -> list[int]:
+    """Jawaban atas daftar bernomor: "2", "2 dan 3", "1,3", "semua" -> nomor (1..count) berurutan tanpa
+    duplikat. Kosong bila bukan jawaban yang sah (angka di luar daftar membatalkan seluruh jawaban)."""
+    if _PICK_ALL_RE.fullmatch(text):
+        return list(range(1, count + 1))
+    m = _PICK_RE.fullmatch(text)
+    if not m:
+        return []
+    picks = list(dict.fromkeys(int(d) for d in re.findall(r"\d", m.group("n"))))
+    return picks if all(1 <= n <= count for n in picks) else []
+
+
 def resolve_task_pending(ctx: Ctx, kind: str, payload: dict[str, Any], text: str) -> PendingOutcome:
     answer = yes_no(text)
     if kind == "task_carry":
@@ -442,16 +489,21 @@ def resolve_task_pending(ctx: Ctx, kind: str, payload: dict[str, Any], text: str
             return PendingOutcome(True, "cancel", "Oke, dibiarkan di tanggal lamanya.")
         return PendingOutcome(False, dropped=True)
     if kind == "task_pick":
-        m = re.fullmatch(r"\s*(?:no\.?\s*|nomor\s*|yang\s+)?(\d)\s*", text)
         ids = payload["ids"]
-        if m and 1 <= int(m.group(1)) <= len(ids):
+        picks = parse_picks(text, len(ids))
+        if picks:
             when = When(
                 date=date.fromisoformat(payload["date"]) if payload.get("date") else None,
                 time=time.fromisoformat(payload["time"]) if payload.get("time") else None,
             )
-            reply = update_task(ctx, "", payload["action"], when, payload.get("all_series", False),
-                                task_id=ids[int(m.group(1)) - 1])
-            return PendingOutcome(True, "update_task", reply)
+            replies = [
+                update_task(ctx, "", payload["action"], when, payload.get("all_series", False),
+                            task_id=ids[n - 1], notes=payload.get("notes"))
+                for n in picks
+            ]
+            # Satu petunjuk undo di akhir cukup: undo membatalkan semua yang berubah di pesan ini.
+            body = [r.removesuffix("\n" + UNDO_HINT) for r in replies[:-1]] + [replies[-1]]
+            return PendingOutcome(True, "update_task", "\n".join(body))
         if answer == "no":
             return PendingOutcome(True, "cancel", "Oke, nggak jadi.")
         return PendingOutcome(False, dropped=True)

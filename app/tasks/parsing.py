@@ -287,6 +287,40 @@ def match_task_update(text: str, today: date) -> UpdateMatch | None:
     return None
 
 
+_NOTE_VERB = r"(?:tambah(?:kan|in)?|taruh(?:kan)?|simpan(?:kan)?|masuk(?:kan|in)|catat(?:kan)?|catet(?:in)?)"
+_NOTE_KIND = r"(?:link|tautan|url|catatan|note|keterangan)"
+_NOTE_A = re.compile(  # "untuk tugas registrasi tambahkan link berikut: https://..."
+    rf"^\s*(?:tolong\s+)?(?:untuk|buat|pada|di|ke)\s+(?:tugas|jadwal|agenda|to-?do|kegiatan|acara)\s+"
+    rf"(?P<t>.+?)[\s,]+(?:tolong\s+)?{_NOTE_VERB}\s+(?:sebuah\s+)?{_NOTE_KIND}(?!\w)\s*"
+    rf"(?:berikut|ini|nya)?\s*[:\-–]?\s*(?P<n>\S.*)$",
+    re.IGNORECASE | re.DOTALL,
+)
+_NOTE_B = re.compile(  # "tambahkan catatan bawa laptop ke tugas meeting"
+    rf"^\s*(?:tolong\s+)?{_NOTE_VERB}\s+(?:sebuah\s+)?{_NOTE_KIND}(?!\w)\s*(?:berikut|ini)?\s*[:\-–]?\s*"
+    rf"(?P<n>\S.*?)\s+(?:ke|di|pada|untuk|buat)\s+(?:tugas|jadwal|agenda|to-?do|kegiatan|acara)\s+(?P<t>\S.*)$",
+    re.IGNORECASE | re.DOTALL,
+)
+MAX_NOTES = 1000
+
+
+@dataclass
+class NoteMatch:
+    target: str
+    notes: str
+
+
+def match_task_note(text: str) -> NoteMatch | None:
+    """"Tambahkan link/catatan ke tugas X": isi catatan diambil KODE dari pesan (bukan LLM), supaya
+    tidak membuat tugas baru yang kembar. Hanya bila tugas disebut jelas ("untuk tugas ...", "ke tugas ...")."""
+    for rx in (_NOTE_A, _NOTE_B):
+        m = rx.match(text.strip())
+        if m:
+            target, notes = m.group("t").strip(" ,.:-"), m.group("n").strip(" \t\r\n:-–")
+            if target and notes:
+                return NoteMatch(target, notes[:MAX_NOTES])
+    return None
+
+
 def reschedule_target(text_rest: str, today: date) -> bool:
     """Untuk "yang meeting harusnya jam 3": sisa kalimat berisi jam atau tanggal ke depan."""
     w = parse_when(text_rest, today, prefer_past=False)

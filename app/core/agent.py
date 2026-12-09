@@ -68,7 +68,7 @@ from app.tasks.parsing import (
     strong_task_signal,
     task_query,
 )
-from app.tasks.service import add_tasks, find_task_candidates, list_tasks, update_task
+from app.tasks.service import add_tasks, find_task_candidates, list_tasks, note_route, update_task
 from app.when import When, all_when, find_recurrence, parse_when
 
 MAX_CALLS = 3
@@ -493,7 +493,12 @@ def _add_task(ctx: Ctx, items: list[Any], message: str) -> str:
         drafts = rule_drafts  # LLM tidak sah/melewatkan item: pakai pemecah kode
     if not drafts:
         return 'Tugasnya apa? Contoh: "besok jam 10 meeting sama klien".'
-    return add_tasks(ctx, drafts)
+    named = [d for d in drafts if re.search(r"[^\W\d_]", d.title)]  # minimal ada satu huruf
+    if not named:  # mis. "2" (jawaban nomor yang pertanyaannya sudah hangus) bukan tugas
+        title = drafts[0].title
+        return (f'"{title}" saja belum jelas buat jadi tugas, jadi nggak kucatat. Sebut judulnya ya, '
+                'mis. "beli galon besok". (Kalau tadi mau jawab pilihan, ulangi perintahnya dulu.)')
+    return add_tasks(ctx, named)
 
 
 def _list_tasks(ctx: Ctx, a: dict[str, Any], message: str) -> str:
@@ -608,7 +613,7 @@ def respond(
             reply = undo_last(ctx)
             s.commit()
             return "undo_last", reply
-        routed = web_commands.route(ctx, text, settings) or job_commands.route(
+        routed = web_commands.route(ctx, text, settings) or note_route(ctx, text) or job_commands.route(
             ctx, text, llm, job_sources(settings), job_commands.llm_error_logger(session_factory, settings))
         s.commit()  # simpan pembatalan pertanyaan tertunda (jika ada) + perintah lowongan
     if routed is not None:
