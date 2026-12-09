@@ -347,7 +347,9 @@ Tes parsing wajib (fungsi kode): 25rb=25000; 20k=20000; 2,5jt=2500000; 1,8jt=180
   antara 21.45 dan 05.00**, jadi dalam praktik semua yang jatuh tempo malam (pengingat 21.45-05.00, termasuk tugas
   ❗) ikut ringkasan 05.00; menembus jam tenang baru berlaku bila ada pemicu eksternal di malam hari.
 - Pengingat tugas (T-05): tugas open dengan `due_at` dan `remind_before_min` (bawaan 60) dikirim saat
-  `due_at - remind_before_min` lewat. Teks dihitung saat kirim ("⏰ 55 menit lagi: 14.00 Meeting"). Tugas dipindah
+  `due_at - remind_before_min` tinggal <= 15 menit (`REMINDER_EARLY`, 8 Des 2026: tick Hobby datang di
+  :13/:28/:43/:58, menunggu waktunya lewat membuat pengingat selalu telat ~13 menit; sekarang 0-15 menit lebih
+  awal). Teks dihitung saat kirim ("⏰ 55 menit lagi: 14.00 Meeting"). Tugas dipindah
   -> pengingat baru (kunci memuat due_at); tugas selesai/dihapus sebelum terkirim -> `expired`. Tick terlewat di
   siang hari: masih dikirim s.d. 1 jam lewat jam tugas; pengingat malam hari ikut ringkasan pagi. Tugas yang dicatat
   setelah jamnya lewat tidak diingatkan. Tugas tanpa jam cukup muncul di ringkasan pagi.

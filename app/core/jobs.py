@@ -5,7 +5,8 @@ Dua tahap per tick:
    outbound_queue dengan dedup_key unik (INSERT ... ON CONFLICT DO NOTHING). Satu kejadian =
    satu baris, jadi tick ganda, jitter 15 menit, atau tick yang terlewat tidak membuat kiriman
    ganda; yang terlewat dikerjakan di tick berikutnya. Perpanjangan seri tugas berulang juga di sini.
-2. DISPATCH: kirim baris `pending` yang due_at <= sekarang. Tiap baris diklaim dulu
+2. DISPATCH: kirim baris `pending` yang due_at <= sekarang (pengingat tugas: boleh sampai
+   REMINDER_EARLY lebih awal, agar tiba SEBELUM waktunya, bukan di tick sesudahnya). Tiap baris diklaim dulu
    (pending -> sending, UPDATE bersyarat) dan di-commit per kiriman, jadi dua tick yang
    tumpang tindih tidak mengirim pesan yang sama. Kirim gagal -> kembali pending (dicoba tick
    berikutnya). Klaim `sending` yang macet > 10 menit dikembalikan ke pending.
@@ -60,6 +61,9 @@ WEEKLY_AT = time(19, 0)  # rekap mingguan (Minggu)
 BILL_LOOKAHEAD_DAYS = 3  # ringkasan pagi: tagihan dalam 3 hari ke depan
 CARRY_DAYS = 7
 REMINDER_GRACE = timedelta(hours=1)  # pengingat yang telat (tick terlewat) masih dikirim s.d. 1 jam lewat
+# Satu jarak tick. Di Hobby tick datang ~13 menit setelah jadwal cron (:13/:28/:43/:58), jadi menunggu
+# sampai waktunya lewat membuat pengingat selalu telat; tick terakhir sebelum waktunya yang mengirim.
+REMINDER_EARLY = timedelta(minutes=15)
 OVERNIGHT_LOOKBACK = timedelta(hours=9)  # pengingat malam hari (tanpa tick) ikut ringkasan pagi
 SENDING_STALE = timedelta(minutes=10)
 INCOME_LOOKBACK_DAYS = 10
@@ -231,7 +235,7 @@ def queue_task_reminders(s: Session, now: datetime) -> None:
     )
     for t in tasks:
         remind_at = t.due_at - timedelta(minutes=max(t.remind_before_min or 0, 0))
-        if remind_at > now or (t.created_at is not None and t.created_at >= t.due_at):
+        if remind_at > now + REMINDER_EARLY or (t.created_at is not None and t.created_at >= t.due_at):
             continue  # belum waktunya, atau tugas dicatat setelah jamnya lewat
         late = now - t.due_at
         if late > REMINDER_GRACE and not _overnight(s, remind_at):
@@ -509,7 +513,8 @@ def dispatch(s: Session, now: datetime, outbox: Outbox) -> int:
     s.execute(update(Q).where(Q.status == "pending", Q.expires_at.is_not(None), Q.expires_at <= now)
               .values(status="expired"))
     s.commit()
-    items = list(s.scalars(select(Q).where(Q.status == "pending", Q.due_at <= now).order_by(Q.due_at, Q.id)))
+    ripe = (Q.due_at <= now) | ((Q.kind == "reminder") & (Q.due_at <= now + REMINDER_EARLY))
+    items = list(s.scalars(select(Q).where(Q.status == "pending", ripe).order_by(Q.due_at, Q.id)))
     if holding(s, now):
         items = [i for i in items if i.important]  # sisanya ditahan untuk ringkasan pagi
     # Pengingat yang tugasnya sudah selesai/dihapus/dipindah: buang.

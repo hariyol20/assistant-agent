@@ -143,12 +143,22 @@ def test_ringkasan_pagi_tugas_lewat_dan_kos_sudah_lunas(session_factory, talk, b
 def test_pengingat_tugas_sekali(session_factory, box):
     tick(session_factory, w(18, 5, 0), box)  # ringkasan pagi dulu
     tid = add_task(session_factory, "Meeting", date(2026, 12, 18), time(14, 0))
-    assert tick(session_factory, w(18, 12, 50), box) == []
+    assert tick(session_factory, w(18, 12, 40), box) == []  # masih > 15 menit sebelum waktu ingatkan
     [msg] = tick(session_factory, w(18, 13, 5), box)
     assert msg == "⏰ 55 menit lagi: 14.00 Meeting"
     assert tick(session_factory, w(18, 13, 20), box) == []
     assert tick(session_factory, w(18, 13, 50), box) == []
     assert statuses(session_factory)[f"reminder:{tid}:20261218T0700"] == "sent"
+
+
+def test_pengingat_dikirim_di_tick_sebelum_waktunya(session_factory, box):
+    """Tick produksi datang di :13/:28/:43/:58. Waktu ingatkan 15.00 harus terkirim 14.58, bukan 15.13."""
+    tick(session_factory, w(18, 5, 0), box)
+    add_task(session_factory, "Kelas", date(2026, 12, 18), time(16, 0))
+    assert tick(session_factory, w(18, 14, 43), box) == []
+    [msg] = tick(session_factory, w(18, 14, 58), box)
+    assert msg == "⏰ 1 jam 2 menit lagi: 16.00 Kelas"
+    assert tick(session_factory, w(18, 15, 13), box) == []  # tidak dikirim ulang
 
 
 def test_pengingat_ikut_jadwal_baru_dan_tidak_untuk_tugas_selesai(session_factory, box):
@@ -191,7 +201,7 @@ def test_tugas_dicatat_setelah_jamnya_tidak_diingatkan(session_factory, box):
 
 def test_jam_tenang_ditahan_lalu_digabung_ke_ringkasan_pagi(session_factory, box):
     tick(session_factory, w(18, 5, 0), box)
-    add_task(session_factory, "Nonton", date(2026, 12, 18), time(23, 0))
+    add_task(session_factory, "Nonton", date(2026, 12, 18), time(23, 15))  # diingatkan 22.15
     add_task(session_factory, "Jemput", date(2026, 12, 19), time(6, 0))
     late = tick(session_factory, w(18, 21, 45), box)  # tick terakhir cron: pengingat belum waktunya
     assert len(late) == 1 and "catatan pengeluaran" in late[0]
@@ -201,7 +211,7 @@ def test_jam_tenang_ditahan_lalu_digabung_ke_ringkasan_pagi(session_factory, box
     msg = msgs[0]
     assert msg.startswith("☀️ Pagi! Sabtu, 19 Des")
     assert "🔔 Juga:" in msg
-    assert "Jam 23.00 (Jum, 18 Des): Nonton. Udah beres?" in msg
+    assert "Jam 23.15 (Jum, 18 Des): Nonton. Udah beres?" in msg
     assert "56 menit lagi: 06.00 Jemput" in msg
     st = statuses(session_factory)
     assert sorted(v for k, v in st.items() if k.startswith("reminder:")) == ["merged", "merged"]
