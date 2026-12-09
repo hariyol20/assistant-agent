@@ -124,6 +124,46 @@ def test_tugas_bercampur_hanya_yang_ada_huruf(talk, session_factory):
     assert summary(session_factory) == [("Meeting klien", date(2026, 12, 18), time(10, 0), "open")]
 
 
+# --- "tugas hari ini" tanpa LLM -------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("tugas hari ini", ("today", None)),
+        ("Tugas besok", ("tomorrow", None)),
+        ("tugasku besok", ("tomorrow", None)),
+        ("jadwal minggu ini", ("this_week", None)),
+        ("agenda minggu depan", ("next_week", None)),
+        ("tugas yang belum selesai", ("open", None)),
+        ("tugas lusa", ("date", date(2026, 12, 19))),
+        ("tugas kemarin", ("date", date(2026, 12, 16))),
+    ],
+)
+def test_permintaan_singkat_melihat_daftar(text, expected):
+    from app.tasks.parsing import bare_task_query
+
+    assert bare_task_query(text, date(2026, 12, 17)) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["tugas besok jam 10 meeting", "tugas meeting klien", "tugas besok meeting", "tugas: besok beli galon",
+     "tugas", "besok tugas", "tugas hari ini apa aja yang harus dikerjakan sebelum jam lima sore", "tugas hari ini?"],
+)
+def test_bukan_permintaan_singkat(text):
+    from app.tasks.parsing import bare_task_query
+
+    assert bare_task_query(text, date(2026, 12, 17)) is None
+
+
+def test_tugas_hari_ini_tanpa_llm_menampilkan_daftar(talk, session_factory):
+    add(session_factory, "Meeting klien", date(2026, 12, 17), time(14, 0))
+    reply = talk("tugas hari ini")
+    assert "Hari ini (Kam, 17 Des): 1 tugas" in reply and "Meeting klien" in reply
+    assert [t.title for t in tasks(session_factory)] == ["Meeting klien"]
+
+
 # --- tambahkan link/catatan ke tugas yang ada ----------------------------------------------
 
 

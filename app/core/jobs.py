@@ -46,7 +46,8 @@ from app.finance.service import (
 )
 from app.messaging.base import MessagingAdapter
 from app.models import ErrorLog, MessageLog, OutboundQueue, Task, Transaction
-from app.tasks.service import SERIES_COUNT, _line, _list_week, _tasks_between, due_time, hhmm, to_due_at
+from app.tasks.attachments import attachments_for, bot_details
+from app.tasks.service import SERIES_COUNT, _list_week, _tasks_between, block, due_time, hhmm, to_due_at
 from app.when import next_occurrence
 
 if TYPE_CHECKING:
@@ -223,16 +224,19 @@ def _dur(delta: timedelta) -> str:
     return f"{h} jam {m} menit" if m else f"{h} jam"
 
 
-def reminder_text(t: Task, now: datetime) -> str:
+def reminder_text(t: Task, now: datetime, atts: list | None = None) -> str:
+    """Pengingat + link/catatan dan nama berkas tugas itu (berkasnya sendiri: ketik "lampiran <judul>")."""
     tm = hhmm(due_time(t))
     day = "" if t.due_date == today_wib(now) else f" ({tgl(t.due_date)})" if t.due_date else ""
     title = t.title + (" ❗" if t.priority == 1 else "")
     left = t.due_at - now
     if left.total_seconds() > 60:
-        return f"⏰ {_dur(left)} lagi: {tm} {title}{day}"
-    if left.total_seconds() > -15 * 60:
-        return f"⏰ Sekarang: {tm} {title}{day}"
-    return f"⏰ Jam {tm}{day}: {title}. Udah beres? Kalau udah, bilang \"{t.title.lower()} udah selesai\"."
+        head = f"⏰ {_dur(left)} lagi: {tm} {title}{day}"
+    elif left.total_seconds() > -15 * 60:
+        head = f"⏰ Sekarang: {tm} {title}{day}"
+    else:
+        head = f"⏰ Jam {tm}{day}: {title}. Udah beres? Kalau udah, bilang \"{t.title.lower()} udah selesai\"."
+    return "\n".join([head, *bot_details(t.notes, atts)])
 
 
 def _overnight(s: Session, at: datetime) -> bool:
@@ -455,7 +459,8 @@ def morning_text(s: Session, now: datetime, merged: list[OutboundQueue]) -> str:
     tasks = _tasks_between(s, today, today, open_only=True)
     if tasks:
         lines.append(f"📋 Hari ini {len(tasks)} tugas:")
-        lines += [_line(t) for t in tasks]
+        atts = attachments_for(s, [t.id for t in tasks])
+        lines += [block(t, atts.get(t.id)) for t in tasks]
     else:
         lines.append("📋 Hari ini belum ada tugas.")
     late = s.scalar(select(func.count()).select_from(Task).where(
@@ -604,7 +609,7 @@ def dispatch(s: Session, now: datetime, outbox: Outbox) -> int:
             if t is None:
                 i.status = "expired"
                 continue
-            i.body = reminder_text(t, now)
+            i.body = reminder_text(t, now, attachments_for(s, [t.id]).get(t.id))
         live.append(i)
     s.commit()
 

@@ -4,12 +4,14 @@ Tanpa python-multipart: form dibaca manual (urlencoded). POST diperiksa Origin-n
 samping cookie SameSite=Lax). Format token/cookie diperiksa sebelum menyentuh database.
 """
 
+import re
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from html import escape
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, quote, urlsplit
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy.orm import Session
@@ -19,8 +21,10 @@ from app.core.agent import job_sources
 from app.db import SessionFactory, get_session_factory
 from app.errors import log_error, resolve_factory
 from app.finance.export import ExportRequest, build_export
+from app.messaging.telegram import TelegramAdapter
+from app.models import TaskAttachment
 from app.web import auth, layout, search_data
-from app.web.modules import account, finance, home, jobs, search, tasks
+from app.web.modules import account, attachments, finance, home, jobs, search, tasks
 
 COOKIE = "dash_sid"
 THEME_COOKIE = "dash_theme"  # preferensi tampilan saja, bukan rahasia
@@ -32,12 +36,20 @@ SECURITY_HEADERS = {
     "Referrer-Policy": "same-origin",
     "X-Content-Type-Options": "nosniff",
     "Content-Security-Policy": (
-        "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; "
+        "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'; "
         "base-uri 'none'; frame-ancestors 'none'"
     ),
 }
 
 FactoryProvider = Callable[[], SessionFactory]
+# Respons fungsi Vercel dibatasi sekitar 4,5 MB; berkas lebih besar tetap bisa diminta lewat bot.
+MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024
+_telegram_client = httpx.Client(timeout=20.0)
+
+
+def make_adapter(settings: Settings) -> TelegramAdapter:
+    return TelegramAdapter(settings.telegram_bot_token.get_secret_value(),
+                           settings.telegram_webhook_secret.get_secret_value(), client=_telegram_client)
 
 
 def require_enabled(settings: Settings = Depends(get_settings)) -> None:
@@ -205,6 +217,41 @@ def jobs_search(request: Request, settings: Settings = Depends(get_settings),
         return _html(layout.page("Cari lowongan", "jobs", body, now, _theme(request)))
 
     return authed(request, settings, provider, "jobs_search", handle)
+
+
+@router.get("/lampiran/{att_id}")
+def attachment_file(att_id: str, request: Request, settings: Settings = Depends(get_settings),
+                    provider: FactoryProvider = Depends(get_session_factory)) -> Response:
+    """Foto/berkas lampiran tugas, diambil dari Telegram saat dibuka (tidak disimpan di server kita).
+    Hanya dengan sesi. Foto tampil di tempat; semua berkas lain dipaksa diunduh (tidak pernah dijalankan)."""
+
+    def problem(message: str, status: int, now: datetime) -> Response:
+        body = layout.card("Lampiran tidak bisa dibuka", f"<p>{escape(message)}</p>", "alert", "warn")
+        return _html(layout.page("Lampiran", "tasks", layout.heading("Lampiran") + body, now, _theme(request)), status)
+
+    def handle(s: Session, now: datetime, _: str) -> Response:
+        att = s.get(TaskAttachment, int(att_id)) if att_id.isdigit() and len(att_id) <= 12 else None
+        if att is None:
+            raise HTTPException(status_code=404)
+        hint = 'Ketik "lampiran <judul tugas>" di bot untuk menerimanya langsung di Telegram.'
+        try:
+            data = make_adapter(settings).download_file(att.file_id, MAX_ATTACHMENT_BYTES)
+        except Exception as exc:  # TelegramError (mis. > 20 MB) atau jaringan; pesannya tidak memuat token
+            log_error(resolve_factory(provider), settings, "web:lampiran", exc)
+            return problem(f"Telegram tidak mau memberikan berkas ini ({att.file_name}). {hint}", 502, now)
+        if data is None:
+            return problem(f"Berkas {att.file_name} lebih besar dari {MAX_ATTACHMENT_BYTES // (1024 * 1024)} MB, "
+                           f"terlalu besar untuk dashboard. {hint}", 413, now)
+        mime = (att.mime or "").lower()
+        headers = {**SECURITY_HEADERS, "Content-Security-Policy": "default-src 'none'; sandbox"}
+        if att.kind == "photo" or mime in attachments.IMAGE_TYPES:
+            return Response(data, media_type=mime if mime in attachments.IMAGE_TYPES else "image/jpeg",
+                            headers=headers)
+        safe = re.sub(r"[^A-Za-z0-9._-]", "_", att.file_name)[:80] or "berkas"
+        headers["Content-Disposition"] = f"attachment; filename=\"{safe}\"; filename*=UTF-8''{quote(att.file_name)}"
+        return Response(data, media_type="application/octet-stream", headers=headers)
+
+    return authed(request, settings, provider, "attachment", handle)
 
 
 @router.get("/akun")

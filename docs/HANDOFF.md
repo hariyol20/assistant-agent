@@ -616,6 +616,28 @@ Tes parsing wajib (fungsi kode): 25rb=25000; 20k=20000; 2,5jt=2500000; 1,8jt=180
   catatan lama (maks. 1.000 karakter), bisa di-undo. Dulu permintaan ini membuat tugas baru yang kembar.
 - Tes: `tests/test_task_fixes.py`.
 
+## 11p. Lampiran tugas: link, foto, berkas (9 Des 2026; migrasi `0009_task_attachments`, aditif)
+- Penyimpanan: HANYA penanda `file_id` Telegram + nama/jenis/ukuran di `task_attachments` (FK ke tasks, cascade). Isi berkas
+  tidak disimpan (Vercel tanpa disk tetap, Neon Free 1 GB). Bot mengirim ulang dengan `sendPhoto/sendDocument(file_id)`;
+  dashboard mengambil lewat `getFile`. Asumsi: file_id tetap berlaku selama berkas ada di Telegram (belum diuji berbulan-bulan).
+  Link/catatan tetap di `tasks.notes`.
+- Melampirkan: kirim foto/berkas dengan keterangan "untuk tugas <judul>" / "lampirkan ke tugas ..." / "tugas: ..."
+  (`tasks.parsing.match_attach_caption`). Beberapa tugas cocok -> ditanya nomor (boleh banyak). Tanpa keterangan: foto =
+  struk (bila model bilang bukan struk, ditawarkan sebagai lampiran), PDF = CV, berkas lain (Word/Excel/...) = bot tanya
+  "mau dilampirkan ke tugas yang mana?" (pending `task_attach`, pesan lain yang bukan judul tugas membatalkannya).
+  Berkas yang sama tidak dilampirkan dua kali; semua bisa di-undo (`action_log` entity `task_attachment`).
+- Jawaban bot: tiap tugas di daftar (hari ini, besok, tanggal, minggu, belum selesai) memuat `🔗 link`, `📝 catatan`, `📎 nama
+  (ukuran)`; berkasnya dikirim ulang setelah teks (maks. 5, sisanya diberi tahu). Perintah "lampiran <judul>" mengirim semua
+  (maks. 10). Pengingat dan ringkasan pagi memuat link/catatan/nama berkas (berkas tidak dikirim ulang). Antrean berkas
+  lewat ContextVar `tasks.attachments` (di-reset tiap pesan).
+- Dashboard: halaman To-Do dan pencarian tugas menampilkan link (hanya http/https, rel noopener), catatan, kartu berkas, foto kecil
+  (maks. 6 per halaman). `/dashboard/lampiran/<id>` (butuh sesi) mengambil dari Telegram, batas 4 MB (batas respons Vercel
+  ~4,5 MB; belum diverifikasi ke dokumentasi): foto tampil di tempat, selain itu dipaksa unduh (octet-stream, CSP sandbox).
+  CSP `img-src` kini `'self' data:`.
+- Perbaikan sampingan: "tugas hari ini/besok/minggu ini/yang belum selesai" tanpa LLM (Groq penuh) kini dikenali kode
+  (`bare_task_query`); sebelumnya dibalas "Tugasnya apa?" atau dianggap "selesai".
+- Tes: `tests/test_attachments.py`, `tests/test_task_fixes.py`.
+
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
 - Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python

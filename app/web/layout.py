@@ -223,6 +223,14 @@ button.block{width:100%}
 form{margin:0}
 form.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
 
+/* link, catatan, lampiran tugas */
+.att-box{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin-top:8px}
+.att-box .note{font-size:13px;color:var(--ink2);overflow-wrap:anywhere}
+a.att{display:inline-block;max-width:100%;padding:6px 12px;border-radius:999px;background:var(--accent-soft);
+font-size:13px;font-weight:600;overflow-wrap:anywhere}
+a.att:hover{text-decoration:none;filter:brightness(1.05)}
+.att-img{display:block;max-width:100%;max-height:180px;border-radius:12px;box-shadow:var(--shadow)}
+
 /* saringan & pencarian */
 form.filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .filters label{display:flex;flex-direction:column;gap:4px;min-width:0;font-size:12px;color:var(--ink2);

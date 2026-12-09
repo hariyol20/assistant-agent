@@ -26,6 +26,7 @@ class IncomingMessage:
     # Foto (struk): file_id menunjuk gambar; caption = keterangan yang diketik pengguna.
     is_photo: bool = False
     caption: str | None = None
+    file_kind: str | None = None  # photo | document (untuk lampiran tugas); None = tanpa berkas/voice
 
 
 class MessagingAdapter(ABC):
@@ -45,6 +46,10 @@ class MessagingAdapter(ABC):
 
     def download_file(self, file_id: str, max_bytes: int) -> bytes | None:
         """Isi dokumen dari pesan masuk. None bila lebih besar dari max_bytes."""
+        raise NotImplementedError
+
+    def send_stored_file(self, recipient_id: str, kind: str, file_id: str, caption: str = "") -> str:
+        """Kirim ulang foto/berkas yang sudah ada di server kanal (tanpa mengunduh). Id pesan terkirim."""
         raise NotImplementedError
 
     def send_document(self, recipient_id: str, filename: str, data: bytes, caption: str = "") -> str:

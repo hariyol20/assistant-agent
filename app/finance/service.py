@@ -34,6 +34,7 @@ from app.models import (
     Category,
     CycleBudget,
     Setting,
+    TaskAttachment,
     Transaction,
 )
 
@@ -891,6 +892,10 @@ def _revert(s: Session, a: ActionLog, now: datetime) -> str | None:
         from app.tasks.service import revert_task  # impor lambat: tasks.service memakai modul ini
 
         return revert_task(s, a)
+    if a.entity == "task_attachment":
+        name = (a.after_json or {}).get("file_name", "berkas")
+        s.execute(delete(TaskAttachment).where(TaskAttachment.id == a.entity_id))
+        return f"• Lampiran dilepas: {name}"
     if a.entity in ("job_listing", "job_profile"):
         from app.jobs.service import revert_job  # impor lambat: jobs.service memakai modul ini
 

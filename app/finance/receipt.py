@@ -149,8 +149,10 @@ def respond_receipt(
     fetch: Callable[[], bytes | None],
     reader: GroqVision | None,
     now: datetime,
+    attachment: dict[str, Any] | None = None,
 ) -> tuple[str, str]:
-    """Foto masuk dari pemilik. Mengembalikan (intent, balasan). Tidak menyimpan transaksi apa pun."""
+    """Foto masuk dari pemilik. Mengembalikan (intent, balasan). Tidak menyimpan transaksi apa pun.
+    Bila bukan struk, foto ditawarkan sebagai lampiran tugas (`attachment`)."""
     if reader is None:
         return "receipt_failed", REPLY_OFF
     try:
@@ -165,6 +167,10 @@ def respond_receipt(
         log_error(session_factory, settings, "agent:struk", exc, {"msg_id": msg_id})
         return "receipt_failed", REPLY_FAILED
     if report.get("is_receipt") is not True:
+        if attachment:
+            from app.tasks.service import offer_attach  # impor lambat: tasks.service memakai finance.service
+
+            return offer_attach(session_factory, msg_id, attachment, now, "Itu kayaknya bukan struk. ")
         return "receipt_failed", REPLY_NOT_RECEIPT
     code = re.sub(r"[^A-Za-z]", "", str(report.get("currency") or "")).upper()[:5]
     if code not in RUPIAH:  # jangan mencatat angka dolar/ringgit sebagai rupiah

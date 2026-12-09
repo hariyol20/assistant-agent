@@ -201,8 +201,39 @@ _QUESTION_RE = re.compile(
 _OPEN_RE = re.compile(r"belum\s+(?:selesai|beres|kelar|dikerjain)|(?<!\w)(?:pending|nunggak|tertunda)(?!\w)", re.I)
 
 
+_BARE_QUERY_RE = re.compile(r"^\s*(?:tugas|agenda|jadwal|to-?do|kegiatan|acara)(?:ku|nya)?\s+(?P<rest>\S.*?)\s*$",
+                            re.IGNORECASE)
+_BARE_FILLER = {"yang", "ini", "itu", "aku", "saya", "ku", "dong", "deh", "ya", "aja", "saja", "apa"}
+
+
+def bare_task_query(text: str, today: date) -> tuple[str, date | None] | None:
+    """Permintaan singkat tanpa kata tanya: "tugas hari ini", "tugas besok", "jadwal minggu depan",
+    "tugas yang belum selesai". Hanya bila sisanya SEMUA ungkapan waktu/penyaring (bukan judul tugas)."""
+    m = _BARE_QUERY_RE.match(text)
+    if m is None or "?" in text:
+        return None
+    rest = m.group("rest")
+    if len(rest.split()) > 5:
+        return None
+    if _OPEN_RE.search(rest):
+        return "open", None
+    leftover = re.sub(r"(?<!\w)(?:minggu|pekan)\s+(?:ini|depan)(?!\w)", " ", rest, flags=re.I)
+    w = parse_when(leftover, today, prefer_past=False)
+    if w.time is not None or w.date is None and leftover == rest:
+        return None
+    for st, en in sorted(w.spans, reverse=True):
+        leftover = leftover[:st] + " " + leftover[en:]
+    words = [x for x in re.findall(r"\w+", leftover.lower()) if x not in _BARE_FILLER]
+    if words or (w.date is None and leftover.strip() == rest.strip()):
+        return None
+    return query_range(rest, today)
+
+
 def task_query(text: str, today: date) -> tuple[str, date | None] | None:
     """("today" | "tomorrow" | "this_week" | "next_week" | "open" | "date", tanggal) atau None."""
+    bare = bare_task_query(text, today)
+    if bare is not None:
+        return bare
     if not _QUERY_RE.search(text) or not _QUESTION_RE.search(text) or _ADD_KW_RE.match(text):
         return None
     return query_range(text, today)
@@ -319,6 +350,40 @@ def match_task_note(text: str) -> NoteMatch | None:
             if target and notes:
                 return NoteMatch(target, notes[:MAX_NOTES])
     return None
+
+
+_TASK_WORDS = r"(?:tugas|jadwal|agenda|to-?do|kegiatan|acara)"
+_ATTACH_CAPTION_RES = [
+    # "untuk tugas ujian", "lampirkan ke tugas ujian", "simpan file ini di tugas ujian"
+    re.compile(
+        r"^\s*(?:tolong\s+)?(?:(?:lampir(?:kan|in)?|attach|tempel(?:kan|in)?|simpan(?:kan)?|tambah(?:kan|in)?|"
+        r"masuk(?:kan|in)?)\s+(?:ini\s+|file\s+|berkas\s+|foto\s+|gambar\s+|dokumen\s+)*)?"
+        rf"(?:ke|untuk|buat|di|pada)\s+{_TASK_WORDS}\s+(?P<t>\S.*)$", re.IGNORECASE | re.DOTALL),
+    re.compile(rf"^\s*(?:lampiran|lampirkan|attach)\s+(?:ke\s+|untuk\s+)?(?:{_TASK_WORDS}\s+)?(?P<t>\S.*)$",
+               re.IGNORECASE | re.DOTALL),
+    re.compile(rf"^\s*{_TASK_WORDS}\s*[:\-–]\s*(?P<t>\S.*)$", re.IGNORECASE | re.DOTALL),
+]
+_ATTACH_QUERY_RE = re.compile(
+    rf"^\s*(?:tolong\s+)?(?:(?:lihat|kirim(?:in|kan)?|tampilkan|mana)\s+)?lampiran\s+(?:dari\s+|untuk\s+|ke\s+)?"
+    rf"(?:{_TASK_WORDS}\s+)?(?P<t>\S.*?)\s*\??$",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def match_attach_caption(caption: str | None) -> str | None:
+    """Keterangan foto/berkas yang menyebut tugas ("untuk tugas X", "lampirkan ke tugas X") -> judul/kata
+    kunci tugas. Selain itu None (foto = struk, PDF = CV, berkas lain = ditanya)."""
+    for rx in _ATTACH_CAPTION_RES:
+        m = rx.match((caption or "").strip())
+        if m and m.group("t").strip(" ,.:-"):
+            return m.group("t").strip(" ,.:-")
+    return None
+
+
+def match_attachment_query(text: str) -> str | None:
+    """"lampiran ujian" / "kirim lampiran tugas ujian" -> kata kunci tugas."""
+    m = _ATTACH_QUERY_RE.match(text.strip())
+    return m.group("t").strip(" ,.:-") if m and m.group("t").strip(" ,.:-") else None
 
 
 def reschedule_target(text_rest: str, today: date) -> bool:

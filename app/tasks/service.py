@@ -17,8 +17,23 @@ from sqlalchemy.orm import Session
 from app.finance.fmt import WIB, rp, tgl
 from app.finance.parsing import normalize, yes_no
 from app.finance.service import UNDO_HINT, Ctx, PendingOutcome, _jsonable, log_action, set_pending
-from app.models import ActionLog, Category, Task, Transaction
-from app.tasks.parsing import MAX_NOTES, TaskDraft, default_date_for_time, match_task_note
+from app.models import ActionLog, Category, Task, TaskAttachment, Transaction
+from app.tasks.attachments import (
+    MAX_SEND,
+    MAX_SEND_EXPLICIT,
+    SendFile,
+    attachments_for,
+    bot_details,
+    queue_files,
+    size_text,
+)
+from app.tasks.parsing import (
+    MAX_NOTES,
+    TaskDraft,
+    default_date_for_time,
+    match_attachment_query,
+    match_task_note,
+)
 from app.when import When, next_occurrence, parse_when, rule_label
 
 # Berapa kejadian tugas berulang yang dibuat di depan. Perpanjangan otomatis: Sprint 4 (tick).
@@ -78,6 +93,21 @@ def _line(t: Task, show_date: bool = False, today: date | None = None) -> str:
 def _sort_key(t: Task) -> tuple[Any, ...]:
     tm = due_time(t)
     return (t.due_date or date.max, tm is None, tm or time(0), t.priority, t.id)
+
+
+def block(t: Task, atts: list[TaskAttachment] | None, show_date: bool = False, today: date | None = None) -> str:
+    """Satu tugas + link/catatan + nama berkas di bawahnya (jawaban bot, ringkasan pagi)."""
+    return "\n".join([_line(t, show_date, today), *bot_details(t.notes, atts)])
+
+
+def queue_task_files(tasks: list[Task], atts: dict[int, list[TaskAttachment]], limit: int = MAX_SEND) -> list[str]:
+    """Antrikan berkas tugas-tugas ini untuk dikirim ulang setelah jawaban teks. Mengembalikan baris
+    keterangan bila ada yang tidak ikut terkirim."""
+    files = [(t, a) for t in tasks for a in atts.get(t.id, [])]
+    queue_files([SendFile(a.kind, a.file_id, a.file_name, f"📎 {t.title}") for t, a in files[:limit]])
+    if len(files) > limit:
+        return [f'📎 …dan {len(files) - limit} lampiran lagi (ketik "lampiran <judul tugas>").']
+    return []
 
 
 # --- tambah -----------------------------------------------------------------------
@@ -187,7 +217,9 @@ def list_tasks(ctx: Ctx, rng: str, day: date | None = None, open_only: bool = Fa
     else:
         label = tgl(day)
     lines = [f"📋 {label}: {_count_label(tasks)}" + (" 🎉" if not tasks and day >= today else "")]
-    lines += [_line(t) for t in tasks]
+    atts = attachments_for(s, [t.id for t in tasks])
+    lines += [block(t, atts.get(t.id)) for t in tasks]
+    lines += queue_task_files(tasks, atts)
     if day == today:
         lines += _carry_offer(ctx)
         undated = s.scalar(select(func.count()).select_from(Task).where(Task.status == "open", Task.due_date.is_(None)))
@@ -206,12 +238,14 @@ def _list_week(ctx: Ctx, monday: date, label: str, open_only: bool) -> str:
     tasks = _tasks_between(s, monday, sunday, open_only)
     lines = [f"🗓️ {label} ({tgl(monday, False)} – {tgl(sunday, False)}): {_count_label(tasks)}"]
     current: date | None = None
+    atts = attachments_for(s, [t.id for t in tasks])
     for t in tasks:
         if t.due_date != current:
             current = t.due_date
             mark = " (hari ini)" if current == today else ""
             lines.append(f"\n{_DAY_LABEL[current.weekday()]}, {tgl(current, False)}{mark}")
-        lines.append(_line(t, today=today))
+        lines.append(block(t, atts.get(t.id), today=today))
+    lines += queue_task_files(tasks, atts)
     if monday <= today:
         spend = _spend_line(s, monday, min(sunday, today), "minggu ini")
         if spend:
@@ -225,7 +259,10 @@ def _list_open(ctx: Ctx) -> str:
     if not tasks:
         return "Semua tugas sudah beres. Nggak ada yang nunggak 🎉"
     lines = [f"📋 Belum selesai: {len(tasks)} tugas"]
-    lines += [_line(t, show_date=True, today=today) for t in tasks[:MAX_LIST]]
+    shown = tasks[:MAX_LIST]
+    atts = attachments_for(s, [t.id for t in shown])
+    lines += [block(t, atts.get(t.id), show_date=True, today=today) for t in shown]
+    lines += queue_task_files(shown, atts)
     if len(tasks) > MAX_LIST:
         lines.append(f"…dan {len(tasks) - MAX_LIST} lagi.")
     return "\n".join(lines)
@@ -336,34 +373,49 @@ def _pick(cands: list[Task], today: date) -> Task | list[Task] | None:
 
 def update_task(
     ctx: Ctx, target: str, action: str, when: When | None = None, all_series: bool = False,
-    task_id: int | None = None, notes: str | None = None,
+    task_id: int | None = None, notes: str | None = None, attachment: dict[str, Any] | None = None,
 ) -> str:
     s, today = ctx.session, ctx.today
-    if action not in ("done", "reschedule", "delete", "reopen", "note"):
+    if action not in ("done", "reschedule", "delete", "reopen", "note", "attach"):
         return 'Mau diapain tugasnya? Mis. "meeting udah selesai", "pindahin meeting ke besok", "hapus tugas meeting".'
     if task_id is not None:
         found: Task | list[Task] | None = s.get(Task, task_id)
     else:
         statuses = ("done",) if action == "reopen" else ("open",)
         found = _pick(find_task_candidates(s, target, today, statuses), today)
-        if found is None and action in ("delete", "note"):  # tugas yang sudah selesai juga boleh
+        if found is None and action in ("delete", "note", "attach"):  # tugas yang sudah selesai juga boleh
             found = _pick(find_task_candidates(s, target, today, ("done",)), today)
     if found is None:
         return f'Hmm, nggak nemu tugas "{target.strip()}". Coba sebut judulnya, atau cek "tugas yang belum selesai".'
     if isinstance(found, list):
         set_pending(ctx, "task_pick", {
             "ids": [t.id for t in found], "action": action, "all_series": all_series, "notes": notes,
+            "attachment": attachment,
             "date": when.date.isoformat() if when and when.date else None,
             "time": when.time.strftime("%H:%M") if when and when.time else None,
         })
         verb = {"done": "ditandai selesai", "reschedule": "dipindah", "delete": "dihapus", "reopen": "dibuka lagi",
-                "note": "ditambahi catatan"}
+                "note": "ditambahi catatan", "attach": "diberi lampiran"}
         lines = [f"Ada {len(found)} tugas yang cocok. Yang mana mau {verb[action]}?"]
         lines += [f"{i}. {t.title} ({when_text(t.due_date, due_time(t))})" for i, t in enumerate(found, 1)]
         lines.append('Balas nomornya ya (boleh lebih dari satu, mis. "1 dan 3", atau "semua").')
         return "\n".join(lines)
     t = found
     label = f"{t.title} ({when_text(t.due_date, due_time(t))})"
+    if action == "attach":
+        if not attachment:
+            return 'Lampirannya mana? Kirim foto/berkasnya dengan keterangan "untuk tugas <judul>".'
+        if s.scalar(select(TaskAttachment.id).where(TaskAttachment.task_id == t.id,
+                                                    TaskAttachment.file_id == attachment["file_id"])):
+            return f"Berkas itu sudah terlampir di {label}."
+        row = TaskAttachment(
+            task_id=t.id, kind=attachment["kind"], file_id=attachment["file_id"], file_name=attachment["name"],
+            mime=attachment.get("mime"), size=attachment.get("size"), source_msg_id=ctx.msg_id,
+        )
+        s.add(row)
+        s.flush()
+        log_action(ctx, "task_attachment", row.id, "create", None, {"task_id": t.id, "file_name": row.file_name})
+        return f"📎 Lampiran ditambahkan ke: {label}\n   📎 {row.file_name}\n{UNDO_HINT}"
     if action == "note":
         if not notes:
             return 'Catatannya apa? Mis. "untuk tugas meeting tambahkan catatan: bawa laptop".'
@@ -435,6 +487,49 @@ def before_date(snapshot: dict[str, Any]) -> date | None:
     return date.fromisoformat(v) if v else None
 
 
+def attach_to_task(
+    session_factory: Any, msg_id: str, attachment: dict[str, Any], target: str, now: datetime,
+) -> tuple[str, str]:
+    """Foto/berkas dengan keterangan "untuk tugas X": tempel ke tugas itu (tanya bila ada beberapa)."""
+    with session_factory() as s:
+        reply = update_task(Ctx(s, now, msg_id), target, "attach", attachment=attachment)
+        s.commit()
+    return "task_attach", reply
+
+
+def offer_attach(
+    session_factory: Any, msg_id: str, attachment: dict[str, Any], now: datetime, lead: str = "",
+) -> tuple[str, str]:
+    """Berkas tanpa keterangan tugas dan bukan CV/struk: tanya mau dilampirkan ke tugas mana."""
+    with session_factory() as s:
+        set_pending(Ctx(s, now, msg_id), "task_attach", {"att": attachment})
+        s.commit()
+    return "task_attach_offer", (
+        f'{lead}📎 {attachment["name"]} mau dilampirkan ke tugas yang mana? Sebut judulnya, '
+        'atau balas "batal". (Lain kali bisa langsung beri keterangan "untuk tugas <judul>" pada berkasnya.)')
+
+
+def attachment_route(ctx: Ctx, text: str) -> tuple[str, str] | None:
+    """"lampiran <judul tugas>": tampilkan link/catatan + kirim ulang semua berkas tugas itu."""
+    target = match_attachment_query(text)
+    if target is None:
+        return None
+    s = ctx.session
+    found = find_task_candidates(s, target, ctx.today, ("open",)) or find_task_candidates(
+        s, target, ctx.today, ("done",))
+    if not found:
+        return "task_attachments", f'Hmm, nggak nemu tugas "{target}". Coba sebut judulnya, atau cek "tugas yang belum selesai".'
+    found = sorted(found, key=_sort_key)[:5]
+    atts = attachments_for(s, [t.id for t in found])
+    lines: list[str] = []
+    for t in found:
+        details = bot_details(t.notes, atts.get(t.id))
+        lines.append(f"📎 {t.title} ({when_text(t.due_date, due_time(t))})")
+        lines += details or ["   (belum ada link atau lampiran)"]
+    lines += queue_task_files(found, atts, MAX_SEND_EXPLICIT)
+    return "task_attachments", "\n".join(lines)
+
+
 def note_route(ctx: Ctx, text: str) -> tuple[str, str] | None:
     """"Untuk tugas X tambahkan link/catatan ...": tempel ke tugas yang sudah ada (tanpa LLM, jadi tidak
     pernah menjadi tugas baru yang kembar)."""
@@ -488,6 +583,20 @@ def resolve_task_pending(ctx: Ctx, kind: str, payload: dict[str, Any], text: str
         if answer == "no":
             return PendingOutcome(True, "cancel", "Oke, dibiarkan di tanggal lamanya.")
         return PendingOutcome(False, dropped=True)
+    if kind == "task_attach":
+        att = payload["att"]
+        if answer == "no":
+            return PendingOutcome(True, "cancel", "Oke, berkasnya nggak jadi dilampirkan.")
+        target = re.sub(r"(?i)^\s*(?:ke|untuk|buat|di|pada)?\s*(?:tugas|jadwal|agenda|to-?do|kegiatan|acara)?\s+", "",
+                        text.strip()).strip() or text.strip()
+        if answer == "yes" or not re.search(r"\w", target):
+            set_pending(ctx, "task_attach", payload)
+            return PendingOutcome(True, "task_attach_offer", "Judul tugasnya apa? Sebut aja, atau balas \"batal\".")
+        reply = update_task(ctx, target, "attach", attachment=att)
+        if reply.startswith("Hmm, nggak nemu"):
+            # Bukan judul tugas (mungkin pesan lain): jangan membajak pesan berikutnya, proses seperti biasa.
+            return PendingOutcome(False, dropped=True)
+        return PendingOutcome(True, "task_attach", reply)
     if kind == "task_pick":
         ids = payload["ids"]
         picks = parse_picks(text, len(ids))
@@ -498,7 +607,7 @@ def resolve_task_pending(ctx: Ctx, kind: str, payload: dict[str, Any], text: str
             )
             replies = [
                 update_task(ctx, "", payload["action"], when, payload.get("all_series", False),
-                            task_id=ids[n - 1], notes=payload.get("notes"))
+                            task_id=ids[n - 1], notes=payload.get("notes"), attachment=payload.get("attachment"))
                 for n in picks
             ]
             # Satu petunjuk undo di akhir cukup: undo membatalkan semua yang berubah di pesan ini.

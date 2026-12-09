@@ -23,6 +23,7 @@ from app.web.layout import (
     tile,
     tiles,
 )
+from app.web.modules.attachments import Budget, details_html
 from app.web.modules.search import TASK_PATH, link
 
 SERIES = [("Tepat waktu", "st-good"), ("Telat", "st-late"), ("Belum selesai (lewat)", "st-missed"),
@@ -37,14 +38,15 @@ def load(s: Session, now: datetime) -> TaskData:
     return task_data(s, today_wib(now))
 
 
-def _items(rows: list[TaskRow], show_date: bool = False) -> str:
+def _items(rows: list[TaskRow], show_date: bool = False, budget: Budget | None = None) -> str:
     out = []
     for r in rows:
         lead = tgl(r.day, False) if show_date and r.day else r.clock or "kapan aja"
         sub = " · ".join(x for x in (
             r.clock if show_date else "", "❗ penting" if r.high else "", "🔁 berulang" if r.recurring else "") if x)
         cls = "lead high" if r.high or show_date else "lead"
-        out.append(item(escape(r.title), sub, lead_html=f'<span class="{cls}">{escape(lead)}</span>'))
+        title = escape(r.title) + details_html(r.notes, r.files, budget)
+        out.append(item(title, sub, lead_html=f'<span class="{cls}">{escape(lead)}</span>'))
     return item_list(out)
 
 
@@ -65,10 +67,10 @@ def _tiles(d: TaskData) -> str:
     )
 
 
-def _agenda(d: TaskData) -> str:
+def _agenda(d: TaskData, budget: Budget) -> str:
     html = ""
     for day, rows in d.agenda:
-        body = _items(rows) if rows else empty("Tidak ada tugas terbuka.")
+        body = _items(rows, budget=budget) if rows else empty("Tidak ada tugas terbuka.")
         html += f"<h3>{escape(_day_name(day, d.today))}</h3>{body}"
     return card("Agenda 7 hari", html, "calendar")
 
@@ -97,15 +99,16 @@ def _weekly_card(d: TaskData) -> str:
 
 def render(d: TaskData) -> str:
     html = heading("To-Do & Jadwal", tgl(d.today)) + _tiles(d) + more(TASK_PATH, "Cari & saring tugas")
+    budget = Budget()  # jatah foto yang tampil langsung di halaman ini
     left = ""
     if d.overdue or d.overdue_older:
-        body = _items(d.overdue, show_date=True) if d.overdue else ""
+        body = _items(d.overdue, show_date=True, budget=budget) if d.overdue else ""
         if d.overdue_older:
             body += f'<p class="muted small">Ada {d.overdue_older} lagi yang lewat lebih dari 7 hari.</p>'
         left += card("Terlewat", body, "alert", "warn")
-    left += _agenda(d)
+    left += _agenda(d, budget)
     if d.undated:
-        body = _items(d.undated)
+        body = _items(d.undated, budget=budget)
         if d.undated_total > len(d.undated):
             body += f'<p class="muted small">…dan {d.undated_total - len(d.undated)} lagi.</p>'
         left += card("Tanpa tanggal", body, "list")

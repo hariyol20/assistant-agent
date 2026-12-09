@@ -10,8 +10,11 @@ from app.finance.fmt import WIB, rp, tgl, today_wib
 from app.finance.report_data import list_cycles
 from app.finance.service import all_categories
 from app.jobs.report_data import _listing
+from app.tasks.attachments import attachments_for
+from app.tasks.report_data import file_refs
 from app.web import search_data as data
 from app.web.layout import card, empty, heading, item, item_list, more, pill
+from app.web.modules.attachments import Budget, details_html
 from app.web.modules.jobs import _job
 
 TX_PATH = "/dashboard/keuangan/cari"
@@ -129,6 +132,8 @@ def tasks(s: Session, now: datetime, f: data.TaskFilter) -> str:
 
     today = today_wib(now)
     items = []
+    atts = attachments_for(s, [t.id for t in rows])
+    budget = Budget()
     for t in rows:
         when = f"{tgl(t.due_date, False)} {t.due_date.year}" if t.due_date else "tanpa tanggal"
         if t.due_at:
@@ -141,7 +146,8 @@ def tasks(s: Session, now: datetime, f: data.TaskFilter) -> str:
             state = pill("terlewat", "warn")
         else:
             state = pill("belum", "info")
-        items.append(item(escape(t.title), " · ".join(x for x in (when, marks) if x), trail_html=state))
+        title = escape(t.title) + details_html(t.notes, file_refs(atts.get(t.id)), budget)
+        items.append(item(title, " · ".join(x for x in (when, marks) if x), trail_html=state))
     body = f"<p><b>{count} tugas</b></p>" + (item_list(items) if items else empty("Tidak ada yang cocok."))
     return (heading("Cari tugas") + more("/dashboard/tugas", "‹ Kembali ke To-Do") + chips
             + card("Saringan", _form(TASK_PATH, fields), "list")

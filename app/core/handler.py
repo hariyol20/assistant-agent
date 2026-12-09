@@ -11,17 +11,40 @@ from app.core.voice import voice_to_text
 from app.db import SessionFactory, insert_ignore
 from app.errors import log_error
 from app.finance.export import parse_export_command, run_export
+from app.finance.fmt import today_wib
 from app.finance.receipt import MAX_IMAGE_BYTES, respond_receipt
 from app.llm.base import LLMProvider
 from app.llm.transcribe import GroqTranscriber
 from app.llm.vision import GroqVision
 from app.messaging.base import IncomingMessage, MessagingAdapter
 from app.models import MessageLog
+from app.tasks.attachments import attachment_from_message, reset_files, take_files
+from app.tasks.parsing import match_attach_caption
+from app.tasks.service import attach_to_task, offer_attach
 from app.web.commands import LINK_INTENT, LOG_PLACEHOLDER
 
 REPLY_UNSUPPORTED = "Maaf, jenis pesan ini belum didukung. Kirim teks, voice note, atau foto struk ya (atau CV dalam PDF)."
 MAX_CV_BYTES = 5 * 1024 * 1024
 REPLY_ERROR = "Waduh, ada error di sisiku. Nggak ada yang berubah; coba kirim lagi ya."
+
+
+def _is_pdf(msg: IncomingMessage) -> bool:
+    return msg.file_mime == "application/pdf" or (msg.file_name or "").lower().endswith(".pdf")
+
+
+def _resend_files(
+    session_factory: SessionFactory, adapter: MessagingAdapter, settings: Settings, msg: IncomingMessage
+) -> None:
+    """Kirim ulang lampiran tugas yang disebut jawaban tadi. Satu berkas gagal tidak menggagalkan yang lain."""
+    for f in take_files():
+        try:
+            adapter.send_stored_file(msg.chat_id, f.kind, f.file_id, f.caption)
+        except Exception as exc:
+            log_error(session_factory, settings, "agent:lampiran", exc, {"msg_id": msg.msg_id})
+            try:
+                adapter.send_text(msg.chat_id, f"(Lampiran {f.name} gagal dikirim ulang.)")
+            except Exception:  # sudah dicatat; jangan menjatuhkan sisa alur
+                pass
 
 
 def handle_incoming(
@@ -83,26 +106,44 @@ def handle_incoming(
                 )
                 session.commit()
 
+    moment = now or datetime.now(UTC)
+    reset_files()  # berkas lampiran yang akan dikirim ulang setelah jawaban teks (daftar tugas)
+    attachment = attachment_from_message(msg, today_wib(moment))
+    attach_target = match_attach_caption(msg.caption) if attachment else None
+
     if voice_reply:
         intent, reply = "voice_failed", voice_reply
+    elif attachment and attach_target:  # "untuk tugas X": lampirkan ke tugas itu
+        try:
+            intent, reply = attach_to_task(session_factory, msg.msg_id, attachment, attach_target, moment)
+        except Exception as exc:
+            log_error(session_factory, settings, "agent:lampiran", exc, {"msg_id": msg.msg_id})
+            intent, reply = "error", REPLY_ERROR
     elif msg.is_photo and msg.file_id:  # foto struk: tampilkan dulu, simpan setelah "ya"
         try:
             too_big = (msg.file_size or 0) > MAX_IMAGE_BYTES
             intent, reply = respond_receipt(
                 session_factory, settings, msg.msg_id, msg.caption or "", msg.file_mime or "image/jpeg",
                 (lambda: None) if too_big else (lambda: adapter.download_file(msg.file_id, MAX_IMAGE_BYTES)),
-                vision, now or datetime.now(UTC),
+                vision, moment, attachment,
             )
         except Exception as exc:
             log_error(session_factory, settings, "agent:struk", exc, {"msg_id": msg.msg_id})
             intent, reply = "error", REPLY_ERROR
-    elif(text is None or not text.strip()) and msg.file_id:
+    elif (text is None or not text.strip()) and msg.file_id and not _is_pdf(msg) and attachment:
+        # Berkas selain PDF/gambar (Word, Excel, dll.): bukan CV atau struk, tanya mau dilampirkan ke mana.
+        try:
+            intent, reply = offer_attach(session_factory, msg.msg_id, attachment, moment)
+        except Exception as exc:
+            log_error(session_factory, settings, "agent:lampiran", exc, {"msg_id": msg.msg_id})
+            intent, reply = "error", REPLY_ERROR
+    elif (text is None or not text.strip()) and msg.file_id:
         try:
             too_big = msg.file_size is not None and msg.file_size > MAX_CV_BYTES
             intent, reply = respond_file(
                 session_factory, settings, msg.msg_id, msg.file_name or "", msg.file_mime or "",
                 (lambda: None) if too_big else (lambda: adapter.download_file(msg.file_id, MAX_CV_BYTES)),
-                llm, now or datetime.now(UTC),
+                llm, moment,
             )
         except Exception as exc:
             log_error(session_factory, settings, "agent:file", exc, {"msg_id": msg.msg_id})
@@ -125,6 +166,7 @@ def handle_incoming(
             intent, reply = "error", REPLY_ERROR
     reply = heard + reply  # tampilkan yang terdengar agar salah dengar langsung ketahuan
     sent_ids = adapter.send_text(msg.chat_id, reply)
+    _resend_files(session_factory, adapter, settings, msg)
 
     with session_factory() as session:
         insert_ignore(

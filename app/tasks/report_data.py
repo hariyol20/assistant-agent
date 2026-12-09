@@ -4,14 +4,15 @@ Catatan: tugas berulang dibuat di muka (14/8/6 kejadian), jadi yang dihitung per
 JATUH TEMPO, bukan tanggal dibuat.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.finance.fmt import WIB
-from app.models import Task
+from app.models import Task, TaskAttachment
+from app.tasks.attachments import attachments_for
 from app.tasks.service import CARRY_DAYS, due_time, hhmm
 from app.when import rule_label
 
@@ -21,12 +22,23 @@ MAX_UNDATED = 20
 
 
 @dataclass
+class FileRef:
+    id: int
+    name: str
+    kind: str  # photo | document
+    mime: str
+    size: int | None
+
+
+@dataclass
 class TaskRow:
     day: date | None
     clock: str
     title: str
     high: bool
     recurring: bool
+    notes: str = ""  # link/catatan tugas
+    files: list[FileRef] = field(default_factory=list)
 
 
 @dataclass
@@ -79,8 +91,13 @@ class TaskData:
         return round(100 * good / closed) if closed else None
 
 
-def _row(t: Task) -> TaskRow:
-    return TaskRow(t.due_date, hhmm(due_time(t)), t.title, t.priority == 1, bool(t.recurrence))
+def file_refs(atts: list[TaskAttachment] | None) -> list[FileRef]:
+    return [FileRef(a.id, a.file_name, a.kind, a.mime or "", a.size) for a in atts or []]
+
+
+def _row(t: Task, atts: dict[int, list[TaskAttachment]] | None = None) -> TaskRow:
+    return TaskRow(t.due_date, hhmm(due_time(t)), t.title, t.priority == 1, bool(t.recurrence),
+                   t.notes or "", file_refs((atts or {}).get(t.id)))
 
 
 def _order(t: Task) -> tuple:
@@ -98,14 +115,15 @@ def task_data(s: Session, today: date) -> TaskData:
     by_day: dict[date, list[TaskRow]] = {today: []}
     overdue, undated = [], []
     priority = {1: 0, 2: 0, 3: 0}
+    atts = attachments_for(s, [t.id for t in open_tasks])
     for t in open_tasks:
         priority[t.priority] = priority.get(t.priority, 0) + 1
         if t.due_date is None:
-            undated.append(_row(t))
+            undated.append(_row(t, atts))
         elif t.due_date < today:
-            overdue.append(_row(t))
+            overdue.append(_row(t, atts))
         else:
-            by_day.setdefault(t.due_date, []).append(_row(t))
+            by_day.setdefault(t.due_date, []).append(_row(t, atts))
     overdue_older = s.scalar(select(func.count()).select_from(Task).where(
         Task.status == "open", Task.due_date < oldest_overdue))
 

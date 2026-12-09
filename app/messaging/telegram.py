@@ -113,6 +113,7 @@ class TelegramAdapter(MessagingAdapter):
                 duration=voice["duration"] if voice and isinstance(voice.get("duration"), int) else None,
                 is_photo=is_photo,
                 caption=caption[:200] if isinstance(caption, str) else None,
+                file_kind=None if voice is not None else "photo" if photo else "document" if doc.get("file_id") else None,
             )
         ]
 
@@ -160,6 +161,15 @@ class TelegramAdapter(MessagingAdapter):
         if response.status_code != 200:
             raise TelegramError(f"download: HTTP {response.status_code}")
         return response.content if len(response.content) <= max_bytes else None
+
+    def send_stored_file(self, recipient_id: str, kind: str, file_id: str, caption: str = "") -> str:
+        """Kirim ulang dengan file_id (sendPhoto/sendDocument): tanpa unduh-ulang, tanpa batas 20 MB."""
+        method, field = ("sendPhoto", "photo") if kind == "photo" else ("sendDocument", "document")
+        params: dict[str, Any] = {"chat_id": recipient_id, field: file_id}
+        if caption:
+            params["caption"] = caption[:MAX_CAPTION_LEN]
+        result = self.call(method, params)
+        return str((result or {}).get("message_id", ""))
 
     def send_document(self, recipient_id: str, filename: str, data: bytes, caption: str = "") -> str:
         """sendDocument (multipart). Bot boleh mengirim berkas sampai 50 MB; caption maks. 1024 karakter."""

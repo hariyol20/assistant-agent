@@ -500,7 +500,7 @@ def test_webhook_cv_pdf(make_client, fake_tg, session_factory):
     # Bukan PDF / kebesaran.
     # (gambar sebagai file sekarang dibaca sebagai struk, lihat test_receipt.py)
     post_update(client, doc_update(502, name="cv.docx", mime="application/msword"))
-    assert "cuma bisa baca CV dalam PDF" in fake_tg.texts()[-1]
+    assert "mau dilampirkan ke tugas yang mana" in fake_tg.texts()[-1]  # berkas selain PDF/gambar: lampiran tugas
     post_update(client, doc_update(503, size=50 * 1024 * 1024))
     assert "kebesaran" in fake_tg.texts()[-1]
 

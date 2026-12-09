@@ -56,6 +56,7 @@ from app.tasks.parsing import (
     TASK_ACTIONS,
     TASK_RANGES,
     TaskDraft,
+    bare_task_query,
     clean_title,
     default_date_for_time,
     looks_like_task,
@@ -68,7 +69,14 @@ from app.tasks.parsing import (
     strong_task_signal,
     task_query,
 )
-from app.tasks.service import add_tasks, find_task_candidates, list_tasks, note_route, update_task
+from app.tasks.service import (
+    add_tasks,
+    attachment_route,
+    find_task_candidates,
+    list_tasks,
+    note_route,
+    update_task,
+)
 from app.when import When, all_when, find_recurrence, parse_when
 
 MAX_CALLS = 3
@@ -278,6 +286,9 @@ def rule_route(text: str, today: date) -> list[ToolCall] | None:
     if m and parse_amount(m.group("amt")):
         return [ToolCall("set_budget", {"category": m.group("cat"), "amount_text": m.group("amt")})]
     if not amounts:
+        bare = bare_task_query(text, today)  # "tugas hari ini", "tugas yang belum selesai": daftar, bukan "selesai"
+        if bare:
+            return [ToolCall("list_tasks", {"range": bare[0], **({"date_text": bare[1].isoformat()} if bare[1] else {})})]
         um = match_task_update(text, today)
         if um:
             args: dict[str, Any] = {"target": um.target, "action": um.action}
@@ -613,8 +624,13 @@ def respond(
             reply = undo_last(ctx)
             s.commit()
             return "undo_last", reply
-        routed = web_commands.route(ctx, text, settings) or note_route(ctx, text) or job_commands.route(
-            ctx, text, llm, job_sources(settings), job_commands.llm_error_logger(session_factory, settings))
+        routed = (
+            web_commands.route(ctx, text, settings)
+            or note_route(ctx, text)
+            or attachment_route(ctx, text)
+            or job_commands.route(
+                ctx, text, llm, job_sources(settings), job_commands.llm_error_logger(session_factory, settings))
+        )
         s.commit()  # simpan pembatalan pertanyaan tertunda (jika ada) + perintah lowongan
     if routed is not None:
         intent, reply = routed

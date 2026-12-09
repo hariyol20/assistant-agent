@@ -237,6 +237,29 @@ class Task(Base):
     source_msg_id: Mapped[str | None] = mapped_column(Text)
 
 
+class TaskAttachment(Base):
+    """Lampiran tugas: foto/berkas yang dikirim lewat Telegram. Isi berkas TIDAK disimpan di sini; hanya
+    penanda `file_id` Telegram (bot mengirim ulang dengan itu, dashboard mengambilnya lewat getFile).
+    Link disimpan di tasks.notes."""
+
+    __tablename__ = "task_attachments"
+    __table_args__ = (CheckConstraint("kind in ('photo', 'document')", name="task_attachments_kind_valid"),)
+
+    id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
+    task_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    kind: Mapped[str] = mapped_column(Text, nullable=False)  # photo | document
+    file_id: Mapped[str] = mapped_column(Text, nullable=False)
+    file_name: Mapped[str] = mapped_column(Text, nullable=False)
+    mime: Mapped[str | None] = mapped_column(Text)
+    size: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    source_msg_id: Mapped[str | None] = mapped_column(Text)
+
+
 # --- Sprint 4: antrean pesan proaktif (HANDOFF bagian 4 + dedup_key) ---------------
 
 
