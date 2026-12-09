@@ -425,7 +425,8 @@ def update_task(
         t.notes = (f"{t.notes}\n{notes}" if t.notes else notes)[:MAX_NOTES]
         s.flush()
         log_action(ctx, "task", t.id, "update", before, task_snapshot(t))
-        return f"📝 Catatan ditambahkan ke: {label}\n   📝 {notes}\n{UNDO_HINT}"
+        shown = "\n".join(bot_details(notes, None))  # 🔗 untuk link, 📝 untuk catatan: sama dengan daftar tugas
+        return f"📝 Catatan ditambahkan ke: {label}\n{shown}\n{UNDO_HINT}"
     if action == "done":
         if t.status == "done":
             return f"{label} memang sudah selesai."
