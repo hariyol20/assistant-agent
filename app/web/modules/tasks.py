@@ -17,8 +17,8 @@ from app.web.layout import (
     icon,
     item,
     item_list,
-    more,
     pill,
+    searchbar,
     table,
     tile,
     tiles,
@@ -59,11 +59,11 @@ def _tiles(d: TaskData) -> str:
     share = d.on_time_share
     overdue = len(d.overdue)
     return tiles(
-        tile("Hari ini", str(d.today_count), "tugas terbuka", strong=True, symbol="check"),
-        tile("7 hari ke depan", str(d.upcoming_count), "sudah terjadwal", symbol="calendar"),
-        tile("Terlewat", f"⚠️ {overdue}" if overdue else "0", "7 hari terakhir", symbol="alert"),
+        tile("Hari ini", str(d.today_count), "tugas terbuka", strong=True, symbol="check", tone="butter"),
+        tile("7 hari ke depan", str(d.upcoming_count), "sudah terjadwal", symbol="calendar", tone="lavender"),
+        tile("Terlewat", f"⚠️ {overdue}" if overdue else "0", "7 hari terakhir", symbol="alert", tone="mint"),
         tile("Tepat waktu", "-" if share is None else f"{share}%", f"{len(d.weeks)} minggu terakhir",
-             symbol="clock"),
+             symbol="clock", tone="cobalt"),
     )
 
 
@@ -72,7 +72,7 @@ def _agenda(d: TaskData, budget: Budget) -> str:
     for day, rows in d.agenda:
         body = _items(rows, budget=budget) if rows else empty("Tidak ada tugas terbuka.")
         html += f"<h3>{escape(_day_name(day, d.today))}</h3>{body}"
-    return card("Agenda 7 hari", html, "calendar")
+    return card("Agenda 7 hari", html, "calendar", panel_tone="butter", aside=f"Hari ini · {tgl(d.today)}")
 
 
 def _load_card(d: TaskData) -> str:
@@ -85,7 +85,7 @@ def _load_card(d: TaskData) -> str:
                 "chart")
 
 
-def _weekly_card(d: TaskData) -> str:
+def weekly_card(d: TaskData) -> str:
     cols = [(tgl(w.monday, False), [w.on_time, w.late, w.missed, w.upcoming]) for w in d.weeks]
     rows = [(f"{tgl(w.monday, False)} – {tgl(w.monday + timedelta(days=6), False)}",
              w.on_time, w.late, w.missed, w.upcoming) for w in reversed(d.weeks)]
@@ -98,14 +98,16 @@ def _weekly_card(d: TaskData) -> str:
 
 
 def render(d: TaskData) -> str:
-    html = heading("To-Do & Jadwal", tgl(d.today)) + _tiles(d) + more(TASK_PATH, "Cari & saring tugas")
+    badge = pill(f"{d.today_count} agenda hari ini", "solid") if d.today_count else ""
+    html = (heading("To-Do & Jadwal", f"{tgl(d.today)} · Agenda terstruktur dan pantauan ketepatan waktu.", badge)
+            + _tiles(d) + searchbar(TASK_PATH, "Cari dan saring tugas…"))
     budget = Budget()  # jatah foto yang tampil langsung di halaman ini
     left = ""
     if d.overdue or d.overdue_older:
         body = _items(d.overdue, show_date=True, budget=budget) if d.overdue else ""
         if d.overdue_older:
             body += f'<p class="muted small">Ada {d.overdue_older} lagi yang lewat lebih dari 7 hari.</p>'
-        left += card("Terlewat", body, "alert", "warn")
+        left += card("Terlewat", body, "alert", "warn", panel_tone="peach")
     left += _agenda(d, budget)
     if d.undated:
         body = _items(d.undated, budget=budget)
@@ -113,7 +115,7 @@ def render(d: TaskData) -> str:
             body += f'<p class="muted small">…dan {d.undated_total - len(d.undated)} lagi.</p>'
         left += card("Tanpa tanggal", body, "list")
 
-    right = _load_card(d) + _weekly_card(d)
+    right = _load_card(d) + weekly_card(d)
     if d.series:
         series = [
             item(escape(r.title), f"{r.rule} · berikutnya {tgl(r.next_day)}",
@@ -125,6 +127,6 @@ def render(d: TaskData) -> str:
     right += card(
         "Prioritas tugas terbuka",
         f'<div>{pill(f"❗ Penting {p[1]}", "crit")} {pill(f"Biasa {p[2]}", "info")} {pill(f"Santai {p[3]}")}</div>'
-        '<p class="muted small">Termasuk yang terlewat, 7 hari ke depan, dan tanpa tanggal.</p>', "list")
-    right += card("Unduh data", EXPORT_FORM, "download")
-    return html + columns(left, right)
+        '<p class="muted small">Termasuk yang terlewat, 7 hari ke depan, dan tanpa tanggal.</p>', "list", panel_tone="lavender")
+    right += card("Unduh data", EXPORT_FORM, "download", panel_tone="butter")
+    return html + columns(left, right, "r57")

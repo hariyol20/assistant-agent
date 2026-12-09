@@ -20,8 +20,10 @@ from app.web.layout import (
     icon,
     item,
     item_list,
+    lead_icon,
     more,
     pill,
+    searchbar,
     table,
     tile,
     tiles,
@@ -86,7 +88,7 @@ def _saving_note(d: FinanceData) -> str:
 def _summary(d: FinanceData) -> str:
     var_share = charts.percent(d.var_spent, d.var_budget)
     var_note = f"{var_share}% dari {rp(d.var_budget)}"
-    saving = tile("Tabungan", rp(d.saving_spent), _saving_note(d))
+    saving = tile("Tabungan", rp(d.saving_spent), _saving_note(d), symbol="star", tone="butter")
     if d.today is None:
         return hero("Pengeluaran variabel", rp(d.var_spent), var_note, share=var_share,
                     over=d.var_spent > d.var_budget) + tiles(saving)
@@ -97,8 +99,9 @@ def _summary(d: FinanceData) -> str:
                f"Terpakai {rp(t.flex_spent_today)} dari jatah {rp_round(t.flex_allowance)}",
                share=share, over=left < 0)
     return top + tiles(
-        tile("Sisa anggaran fleksibel", _left(t.flex_left_cycle), f"dari {rp(t.flex_budget)}"),
-        tile("Pengeluaran variabel", rp(d.var_spent), var_note),
+        tile("Sisa anggaran fleksibel", _left(t.flex_left_cycle), f"dari {rp(t.flex_budget)}", symbol="wallet",
+             tone="mint"),
+        tile("Pengeluaran variabel", rp(d.var_spent), var_note, symbol="chart", tone="peach"),
         saving,
     )
 
@@ -120,7 +123,7 @@ def _pace_card(d: FinanceData) -> str:
 
     body = bar("Waktu berjalan", time_share, "neutral") + bar(
         "Anggaran terpakai", money_share, "over" if money_share > 100 else "warn" if gap > 5 else "ok")
-    return card("Ritme siklus", body + f"<div>{verdict}</div>", "clock")
+    return card("Ritme siklus", body + f"<div>{verdict}</div>", "clock", panel_tone="butter")
 
 
 def _budget_card(d: FinanceData) -> str:
@@ -199,7 +202,7 @@ def _allocation_card(d: FinanceData) -> str:
     head += "</p>"
     if used > income:
         head += f'<div class="notice">🚨 Pengeluaran melebihi pemasukan {rp(used - income)}.</div>'
-    return card("Ke mana uang siklus ini", head + charts.stacked_bar(parts, income), "wallet")
+    return card("Ke mana uang siklus ini", head + charts.stacked_bar(parts, income), "wallet", panel_tone="lavender")
 
 
 def _tx_list(rows: list[TxRow]) -> str:
@@ -208,9 +211,10 @@ def _tx_list(rows: list[TxRow]) -> str:
     out = []
     for t in rows:
         income = t.type == "income"
-        amount = ("+" if income else "") + rp(t.amount)
+        amount = ("+" if income else "-") + rp(t.amount)
         out.append(item(
             escape(t.description), f"{tgl(t.day, False)} · {'Pemasukan' if income else t.category}",
+            lead_html=lead_icon("trend", "mint") if income else lead_icon("wallet", "butter"),
             trail_html=f'<span class="amount{" in" if income else ""}">{amount}</span>',
         ))
     return item_list(out)
@@ -221,21 +225,22 @@ def render(view: View) -> str:
     if d is None:
         return (
             heading("Keuangan")
-            + more(TX_PATH, "Cari & saring transaksi")
+            + searchbar(TX_PATH, "Cari transaksi, kategori, atau catatan…")
             + card("Belum ada siklus",
                    '<p>Catat gaji lewat bot, mis. "gaji masuk 5.729.000", lalu jawab "ya".</p>', "wallet")
-            + card("Unduh data", EXPORT_FORM, "download")
+            + card("Unduh data", EXPORT_FORM, "download", panel_tone="butter")
         )
     when = f"hari ke-{d.day_no} dari {d.total_days}" if d.is_current else f"selesai, {d.total_days} hari"
-    html = heading(f"Siklus {_short(d.start)} – {_short(d.end)}", when) + _chips(view) + _summary(d)
+    html = (heading(f"Siklus {_short(d.start)} – {_short(d.end)}", when) + searchbar(TX_PATH, "Cari transaksi, kategori, atau catatan…")
+            + _chips(view) + _summary(d))
     bills = ""
     if d.bills:
-        bills = card("Tagihan", item_list([item(escape(line)) for line in d.bills]), "calendar")
+        bills = card("Tagihan", item_list([item(escape(line)) for line in d.bills]), "calendar", panel_tone="peach")
     html += columns(_pace_card(d) + _budget_card(d) + bills, _daily_cards(d))
     html += columns(
         _compare_card(d) + _allocation_card(d),
-        card("5 pengeluaran terbesar", _tx_list(d.top), "star"),
+        card("5 pengeluaran terbesar", _tx_list(d.top), "star", panel_tone="rose"),
     )
     recent = _tx_list(d.recent) + more(TX_PATH, "Cari & saring transaksi")
     return html + columns(card("20 transaksi terakhir", recent, "list"),
-                          card("Unduh data", EXPORT_FORM, "download"))
+                          card("Unduh data", EXPORT_FORM, "download", panel_tone="butter"))

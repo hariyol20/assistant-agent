@@ -1,5 +1,9 @@
 """Kerangka HTML dashboard: sistem desain (CSS terang/gelap), navigasi, dan komponen. Tanpa JavaScript,
-tanpa CDN/font luar (CSP default-src 'none'): ikon SVG ditulis inline.
+tanpa CDN/font luar (CSP default-src 'none'): ikon SVG ditulis inline, font memakai yang ada di perangkat.
+
+Gaya mengikuti rancangan "UI dashboard Moderen": latar krem hangat, panel pastel (butter, mint, peach,
+lavender, rose) dan kobalt sebagai warna utama, sudut sangat membulat, navigasi berbentuk pil. Mode gelap
+memakai versi pastel yang diredam (charcoal hangat, bukan hitam pekat) supaya tetap lembut di mata.
 
 Semua nilai dari database harus lewat `escape` sebelum masuk HTML. Komponen yang menerima teks biasa
 meng-escape sendiri; parameter berakhiran `_html` berisi HTML yang sudah aman.
@@ -12,19 +16,24 @@ from urllib.parse import quote
 
 from app.finance.fmt import WIB, tgl
 
+TONES = ("butter", "mint", "peach", "lavender", "rose", "cobalt")
+
 _LIGHT = """color-scheme:light;
---page:#f3f5f9;--surface:#fff;--soft:#f6f8fc;--ink:#101828;--ink2:#5d6779;--line:#e9ecf2;--axis:#cdd3de;
---accent:#2563eb;--accent-soft:#e8effd;--link:#1d5bd0;
---s1:#257de0;--s2:#f47230;--s3:#00b894;--rest:#cdd3de;--track:#e9eef8;
---good:#0aac23;--warn:#fbb315;--crit:#dc3c3d;
---warn-soft:#fff3d6;--crit-soft:#fde6e6;--good-soft:#e2f6e5;
---shadow:0 1px 2px rgba(16,24,40,.04),0 6px 20px rgba(16,24,40,.06)"""
+--page:#faf6ee;--surface:#fffefb;--soft:#f4efe4;--soft2:#ebe4d3;--ink:#1c1d26;--ink2:#555869;--line:#e6dfcf;--axis:#bdb6a5;
+--accent:#1e40af;--accent-text:#1e40af;--accent-soft:#dde1ff;--link:#1e40af;
+--butter:#fcf0a6;--mint:#c6efd2;--peach:#fcdcba;--lavender:#e7dbfa;--rose:#f8d5e6;--cobalt:#1e40af;
+--s1:#1e40af;--s2:#c2572a;--s3:#15803d;--rest:#cdc6b5;--track:#e9e2d1;
+--good:#15803d;--warn:#b45309;--crit:#ba1a1a;
+--warn-soft:#fde8c6;--crit-soft:#fadcd8;--good-soft:#d3efdb;
+--shadow:0 1px 2px rgba(70,55,20,.05),0 8px 22px rgba(70,55,20,.05)"""
 _DARK = """color-scheme:dark;
---page:#0e1116;--surface:#171b22;--soft:#1d222b;--ink:#e9ecf2;--ink2:#9aa4b5;--line:#262c36;--axis:#3a424f;
---accent:#3b7ff0;--accent-soft:#1c2a44;--link:#82b4fa;
---s1:#338ced;--s2:#e76624;--s3:#00a888;--rest:#3a424f;--track:#252b35;
---warn-soft:#3a2f12;--crit-soft:#3d1f22;--good-soft:#16321d;
---shadow:0 1px 2px rgba(0,0,0,.4)"""
+--page:#17171c;--surface:#212228;--soft:#1c1d23;--soft2:#2b2c35;--ink:#ebe8e0;--ink2:#aaa7b0;--line:#30313b;--axis:#4b4c58;
+--accent:#4b64d9;--accent-text:#aab8ff;--accent-soft:#2b3358;--link:#aab8ff;
+--butter:#38351f;--mint:#1f3a2f;--peach:#3f2f20;--lavender:#2f2a47;--rose:#3f2637;--cobalt:#32469a;
+--s1:#8ea1ff;--s2:#e58d5e;--s3:#5fc48b;--rest:#4b4c58;--track:#30313b;
+--good:#5fc48b;--warn:#e5a24c;--crit:#f08c82;
+--warn-soft:#40301f;--crit-soft:#45272b;--good-soft:#1f3a2f;
+--shadow:0 1px 2px rgba(0,0,0,.35)"""
 
 # Tema: bawaan mengikuti perangkat; pilihan pengguna (atribut data-theme di <html>) menang dua arah.
 _THEMES = (
@@ -35,167 +44,220 @@ _THEMES = (
     ":root[data-theme=dark] .to-dark{display:none}:root[data-theme=dark] .to-light{display:flex}"
 )
 
-# Warna data memakai palet bawaan skill dataviz (sudah divalidasi untuk buta warna).
+# Warna data: kobalt, terakota, hijau (kontras cukup di terang dan gelap; status selalu disertai ikon/teks).
 CSS = """
+:root{--body:system-ui,-apple-system,"Segoe UI","Noto Sans",Roboto,sans-serif;
+--display:ui-rounded,"SF Pro Rounded","Fredoka","Nunito","Quicksand","Varela Round","Segoe UI Variable Display",
+"Segoe UI",system-ui,sans-serif;
+--mono:ui-monospace,"Cascadia Mono","SF Mono","Cousine",Consolas,monospace}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--page);color:var(--ink);
-font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+body{margin:0;background:var(--page);color:var(--ink);font:15px/1.55 var(--body);-webkit-font-smoothing:antialiased}
 a{color:var(--link);text-decoration:none}
 a:hover{text-decoration:underline}
-:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
-h1{font-size:24px;line-height:1.25;letter-spacing:-.02em;margin:0}
-h2{font-size:15px;letter-spacing:-.005em;margin:0}
-h3{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--ink2);margin:16px 0 4px}
-p{margin:8px 0}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:8px}
+h1,h2{font-family:var(--display);margin:0;color:var(--ink)}
+h1{font-size:clamp(28px,5.4vw,40px);line-height:1.1;font-weight:700;letter-spacing:-.015em;text-wrap:balance}
+h2{font-size:19px;line-height:1.25;font-weight:700;letter-spacing:-.005em}
+h3{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--ink2);margin:18px 0 6px}
+h3:first-child{margin-top:0}
+p{margin:8px 0;text-wrap:pretty}
+b{font-weight:700}
 .muted{color:var(--ink2)}
 .small{font-size:13px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 svg.ic{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;
 stroke-linecap:round;stroke-linejoin:round}
 
 /* kerangka */
-.wrap{max-width:1080px;margin:0 auto;padding:0 16px}
-.topbar{position:sticky;top:0;z-index:5;background:var(--page);border-bottom:1px solid var(--line)}
-.topbar .wrap{display:flex;align-items:center;justify-content:space-between;height:56px}
-.brand{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:-.01em;color:var(--ink)}
-.mark-logo{display:grid;place-items:center;width:32px;height:32px;border-radius:10px;color:#fff;
-background:linear-gradient(135deg,#2563eb,#5b3fd6)}
-.iconbtn{display:flex;align-items:center;gap:6px;min-height:36px;padding:6px 12px;border-radius:999px;
-background:var(--surface);box-shadow:var(--shadow);color:var(--ink2);font-size:13px;font-weight:600}
-.iconbtn:hover{text-decoration:none;color:var(--ink)}
+.wrap{max-width:1200px;margin:0 auto;padding:0 18px}
+.topbar{position:sticky;top:0;z-index:5;background:var(--page)}
+.topbar .wrap{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:64px}
+.brand{display:flex;align-items:center;gap:10px;font:700 21px/1 var(--display);color:var(--ink)}
+.mark-logo{display:grid;place-items:center;width:40px;height:40px;border-radius:16px;color:#fff;background:var(--cobalt)}
+.sync{width:10px;height:10px;border-radius:50%;background:var(--good);box-shadow:0 0 0 4px var(--good-soft)}
+.iconbtn{display:flex;align-items:center;gap:8px;min-height:40px;padding:8px 16px;border-radius:999px;
+background:var(--surface);color:var(--ink);font-size:14px;font-weight:600;box-shadow:var(--shadow)}
+.iconbtn:hover{text-decoration:none;background:var(--soft2)}
 .actions{display:flex;align-items:center;gap:8px}
-.iconbtn.square{width:36px;padding:0;justify-content:center}
+.iconbtn.square{width:40px;padding:0;justify-content:center}
 .to-light{display:none}
 .tabs{position:fixed;left:0;right:0;bottom:0;z-index:6;display:grid;grid-template-columns:repeat(5,1fr);
-background:var(--surface);border-top:1px solid var(--line);padding:6px 4px calc(6px + env(safe-area-inset-bottom))}
-.tabs a{display:flex;flex-direction:column;align-items:center;gap:2px;min-height:48px;color:var(--ink2);
+background:var(--surface);border-radius:24px 24px 0 0;box-shadow:0 -6px 24px rgba(70,55,20,.08);
+padding:8px 6px calc(8px + env(safe-area-inset-bottom))}
+.tabs a{display:flex;flex-direction:column;align-items:center;gap:2px;min-height:50px;color:var(--ink2);
 font-size:11px;font-weight:600}
 .tabs a:hover{text-decoration:none;color:var(--ink)}
-.tabs a i{display:grid;place-items:center;width:52px;height:28px;border-radius:999px}
-.tabs a[aria-current=page]{color:var(--accent)}
-.tabs a[aria-current=page] i{background:var(--accent-soft)}
-.tabs .brand{display:none}
-main.wrap{padding-top:20px;padding-bottom:104px}
-.head{margin:0 0 16px}
-.head .muted{margin-top:2px}
-footer{padding:8px 0;text-align:center;color:var(--ink2);font-size:12px}
+.tabs a i{display:grid;place-items:center;width:56px;height:30px;border-radius:999px}
+.tabs a[aria-current=page]{color:var(--accent-text)}
+.tabs a[aria-current=page] i{background:var(--accent);color:#fff}
+main.wrap{padding-top:8px;padding-bottom:112px}
+.head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:10px 16px;margin:10px 0 20px}
+.head .muted{margin-top:6px}
+.greet{margin:2px 0 4px}
+.greet .stamp{font:500 13px/1.4 var(--mono);color:var(--ink2);margin-bottom:4px}
+.card-head.sect{margin:20px 0 12px}
+footer.foot{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 16px;padding:18px 4px 4px;
+color:var(--ink2);font-size:12px}
+footer.foot .mono{font-family:var(--mono)}
 @media (min-width:900px){
-body{padding-left:232px}
-.tabs{top:0;right:auto;width:232px;display:flex;flex-direction:column;gap:4px;padding:20px 14px;
-border-top:0;border-right:1px solid var(--line)}
-.tabs .brand{display:flex;padding:0 8px 18px}
-.tabs a{flex-direction:row;justify-content:flex-start;gap:12px;min-height:44px;padding:0 10px;border-radius:12px;
-font-size:14px}
-.tabs a i{width:24px;height:24px}
-.tabs a[aria-current=page]{background:var(--accent-soft)}
-.tabs a:hover{background:var(--soft)}
-.topbar .brand{visibility:hidden}
-main.wrap{padding-bottom:32px}}
+.topbar .wrap{min-height:76px}
+.tabs{position:static;display:flex;gap:4px;padding:5px;border-radius:999px;background:var(--soft);box-shadow:none}
+.tabs a{flex-direction:row;gap:8px;min-height:40px;padding:0 16px;border-radius:999px;font-size:14px;color:var(--ink2)}
+.tabs a i{width:auto;height:auto;background:none!important;color:inherit!important}
+.tabs a:hover{background:var(--soft2)}
+.tabs a[aria-current=page]{background:var(--accent);color:#fff}
+main.wrap{padding-bottom:36px}}
 
-/* kartu */
-.card,.tile{background:var(--surface);border-radius:18px;box-shadow:var(--shadow)}
-.card{padding:18px;margin:0 0 14px}
-.card-head{display:flex;align-items:center;gap:10px;margin-bottom:12px}
-.badge-ic{display:grid;place-items:center;width:34px;height:34px;border-radius:11px;background:var(--accent-soft);
-color:var(--accent)}
-.badge-ic.warn{background:var(--warn-soft);color:var(--ink)}
-.cols{display:grid;grid-template-columns:minmax(0,1fr);column-gap:14px}
-@media (min-width:900px){.cols{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}}
+/* kartu & panel pastel */
+.card,.tile{background:var(--surface);border-radius:28px}
+.card{position:relative;padding:22px;margin:0 0 16px}
+.card-head{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+.card-head .aside{margin-left:auto;font-size:13px;color:var(--ink2);text-align:right}
+.ci{display:grid;place-items:center;color:var(--accent-text)}
+.ci svg.ic{width:24px;height:24px}
+.ci.warn{color:var(--warn)}
+.badge-ic{display:grid;place-items:center;width:38px;height:38px;border-radius:14px;background:var(--accent-soft);
+color:var(--accent-text)}
+.lic{display:grid;place-items:center;flex:none;width:42px;height:42px;border-radius:15px;color:var(--ink)}
+.p-butter{background:var(--butter)!important}.p-mint{background:var(--mint)!important}
+.p-peach{background:var(--peach)!important}.p-lavender{background:var(--lavender)!important}
+.p-rose{background:var(--rose)!important}
+.p-cobalt{background:var(--cobalt)!important;color:#fff}
+.p-cobalt .sub,.tile.p-cobalt .tile-label,.tile.p-cobalt .note{color:inherit;opacity:.9}
+.sticker{position:absolute;top:-9px;right:22px;transform:rotate(2deg);padding:5px 14px;border-radius:999px;
+font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;white-space:nowrap;
+transition:transform .18s cubic-bezier(.34,1.56,.64,1)}
+.sticker:hover{transform:rotate(2deg) scale(1.05)}
+.sticker.p-peach,.sticker.p-butter,.sticker.p-mint,.sticker.p-lavender,.sticker.p-rose{color:var(--ink)}
+.cols{display:grid;grid-template-columns:minmax(0,1fr);column-gap:16px}
+@media (min-width:900px){.cols{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+.cols.r57{grid-template-columns:minmax(0,5fr) minmax(0,7fr)}
+.cols.r75{grid-template-columns:minmax(0,7fr) minmax(0,5fr)}
+.cols.tall{align-items:stretch}.cols.tall>div:first-child>.card{height:calc(100% - 16px);display:flex;flex-direction:column}
+.cols.tall>div:first-child>.card>.more:last-child{margin-top:auto}}
 .cols>div{min-width:0}
-.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(148px,1fr));gap:10px;margin:0 0 14px}
-.tile{padding:14px 16px;min-width:0}
-.tile-label{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--ink2)}
-.tile b{display:block;font-size:22px;font-weight:700;letter-spacing:-.02em;margin:4px 0 0;overflow-wrap:anywhere}
-.tile .note{display:block;font-size:12px;color:var(--ink2);line-height:1.4}
-.tile.strong b{font-size:32px}
-.card .tiles{margin-bottom:0}
-.card .tile{background:var(--soft);box-shadow:none}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:0 0 16px}
+.tile{display:flex;flex-direction:column;justify-content:space-between;gap:14px;padding:18px 20px;min-width:0}
+.tile-label{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;font-weight:600;
+color:var(--ink2)}
+.tile-val{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px}
+.tile b{font:700 30px/1.1 var(--display);letter-spacing:-.01em;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.tile.strong b{font-size:38px}
+.tile .note{font-size:12px;color:var(--ink2);line-height:1.4}
+.card .tiles{margin-bottom:0;grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}
+.card .tile{background:var(--soft);padding:16px 18px}
+.card.panel .tile{background:var(--surface)}
 @media (max-width:899px){.tiles>.tile:last-child:nth-child(odd){grid-column:1/-1}}
+@media (max-width:520px){.tile{padding:16px}.tile b{font-size:22px;overflow-wrap:break-word}.tile.strong b{font-size:32px}
+.card{padding:20px}}
+.panel .empty,.panel .more,.panel .notice,.panel .searchbar{background:var(--surface)}
+.panel .track{background:var(--surface)}
+.panel ul.list{display:grid;gap:8px}
+.panel ul.list li{background:var(--surface);border-radius:20px;padding:13px 16px;border:0}
+.panel ul.list li:last-child{padding-bottom:13px}
 
 /* angka utama */
-.hero{position:relative;overflow:hidden;color:#fff;border-radius:22px;padding:20px 20px 18px;margin:0 0 14px;
-background:linear-gradient(135deg,#1f5fcf 0%,#4a3cc4 100%);box-shadow:0 10px 28px rgba(37,72,190,.28)}
-.hero::after{content:"";position:absolute;right:-56px;top:-72px;width:200px;height:200px;border-radius:50%;
-background:rgba(255,255,255,.09)}
-.hero-label{font-size:13px;font-weight:600;opacity:.88}
-.hero-value{display:block;font-size:42px;line-height:1.15;font-weight:750;letter-spacing:-.03em;margin:4px 0 2px}
-.hero-note{font-size:13px;opacity:.88}
-.hero-bar{height:8px;border-radius:99px;background:rgba(255,255,255,.22);margin:14px 0 6px;overflow:hidden}
+.hero{position:relative;overflow:hidden;color:#fff;border-radius:28px;padding:24px 24px 20px;margin:0 0 16px;
+background:var(--cobalt)}
+.hero::after{content:"";position:absolute;right:-60px;top:-80px;width:230px;height:230px;border-radius:50%;
+background:rgba(255,255,255,.08)}
+.hero-label{font-size:13px;font-weight:600;opacity:.9}
+.hero-value{display:block;font:700 clamp(36px,8vw,52px)/1.1 var(--display);letter-spacing:-.02em;margin:6px 0 2px;
+font-variant-numeric:tabular-nums}
+.hero-note{font-size:13px;opacity:.9}
+.hero-bar{height:10px;border-radius:99px;background:rgba(255,255,255,.24);margin:16px 0 8px;overflow:hidden}
 .hero-bar i{display:block;height:100%;border-radius:99px;background:#fff}
-.hero-bar i.over{background:#ffb4b4}
+.hero-bar i.over{background:#ffb9b0}
 .hero-extra{position:relative;z-index:1;display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
-.hero-extra div{flex:1 1 130px;background:rgba(255,255,255,.14);border-radius:14px;padding:10px 12px}
-.hero-extra span{display:block;font-size:12px;opacity:.85}
-.hero-extra b{font-size:17px;letter-spacing:-.01em}
+.hero-extra div{flex:1 1 140px;background:rgba(255,255,255,.14);border-radius:18px;padding:10px 14px}
+.hero-extra span{display:block;font-size:12px;opacity:.9}
+.hero-extra b{font-size:17px}
+.hero.flat{background:var(--surface);color:var(--ink);border-radius:22px;padding:18px 20px;margin:0 0 12px}
+.hero.flat::after{display:none}
+.hero.flat .hero-bar{background:var(--soft2)}
+.hero.flat .hero-bar i{background:var(--accent)}
+.hero.flat .hero-bar i.over{background:var(--crit)}
+.hero.flat .hero-extra div{background:var(--soft)}
 
 /* pil, tautan lanjut, kosong */
-.pill{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:700;
-background:var(--soft);color:var(--ink2);white-space:nowrap}
-.pill.info{background:var(--accent-soft);color:var(--accent)}
+.pill{display:inline-block;padding:3px 11px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.04em;
+text-transform:uppercase;background:var(--soft2);color:var(--ink2);white-space:nowrap}
+.pill.info{background:var(--accent-soft);color:var(--accent-text)}
 .pill.good{background:var(--good-soft);color:var(--ink)}
 .pill.warn{background:var(--warn-soft);color:var(--ink)}
 .pill.crit{background:var(--crit-soft);color:var(--ink)}
-.more{display:flex;justify-content:center;margin-top:12px;padding:10px;border-radius:12px;background:var(--soft);
-font-weight:600;font-size:14px}
-.more:hover{text-decoration:none;background:var(--accent-soft)}
-main>a.more{margin:0 0 12px}
-.empty{padding:14px;border-radius:14px;background:var(--soft);color:var(--ink2);text-align:center;font-size:14px}
-.notice{padding:10px 14px;border-radius:14px;background:var(--warn-soft);font-size:14px;margin:10px 0 0}
+.pill.solid{background:var(--accent);color:#fff}
+.more{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:14px;padding:11px 18px;
+border-radius:999px;background:var(--soft);color:var(--ink);font-weight:600;font-size:14px;width:fit-content}
+.more:hover{text-decoration:none;background:var(--soft2)}
+.more.solid{background:var(--accent);color:#fff}
+.more.solid:hover{background:var(--accent);filter:brightness(1.08)}
+.more svg.ic{width:18px;height:18px}
+main>a.more{margin:0 0 14px}
+.empty{padding:14px 16px;border-radius:20px;background:var(--soft);color:var(--ink2);text-align:center;font-size:14px}
+.notice{padding:11px 16px;border-radius:20px;background:var(--warn-soft);font-size:14px;margin:10px 0 0}
+.searchbar{display:flex;align-items:center;gap:10px;margin:0 0 16px;padding:8px 8px 8px 18px;border-radius:999px;
+background:var(--surface);color:var(--ink2);font-size:15px}
+.searchbar:hover{text-decoration:none;background:var(--soft)}
+.searchbar span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.searchbar b{padding:8px 18px;border-radius:999px;background:var(--accent);color:#fff;font-size:14px}
 
 /* daftar */
 ul{margin:6px 0;padding-left:18px}
 ul.list{list-style:none;margin:0;padding:0}
-ul.list li{display:flex;align-items:flex-start;gap:12px;padding:11px 0;border-bottom:1px solid var(--line)}
+ul.list li{display:flex;align-items:flex-start;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
 ul.list li:last-child{border-bottom:0;padding-bottom:0}
-.lead{flex:none;min-width:54px;text-align:center;border-radius:10px;padding:3px 8px;background:var(--soft);
-font-size:12px;font-weight:700;color:var(--ink2);font-variant-numeric:tabular-nums}
+.lead{flex:none;min-width:56px;text-align:center;border-radius:999px;padding:3px 10px;background:var(--accent-soft);
+font:600 12px/1.6 var(--mono);color:var(--accent-text);font-variant-numeric:tabular-nums}
 .lead.high{background:var(--crit-soft);color:var(--ink)}
 .grow{flex:1;min-width:0;overflow-wrap:anywhere}
+.grow b{font-weight:650}
 .sub{display:block;font-size:12px;color:var(--ink2)}
-.amount{flex:none;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.amount{flex:none;font:700 16px/1.4 var(--display);font-variant-numeric:tabular-nums;white-space:nowrap}
 .amount.in{color:var(--good)}
-.score{flex:none;display:grid;place-items:center;width:42px;height:42px;border-radius:13px;font-weight:750;
-background:var(--soft);font-variant-numeric:tabular-nums}
-.score.good{background:var(--good-soft)}
+.score{flex:none;display:grid;place-items:center;width:46px;height:46px;border-radius:16px;font:700 17px var(--display);
+background:var(--soft2);font-variant-numeric:tabular-nums}
+.score.good{background:var(--mint)}
 .score.mid{background:var(--accent-soft)}
 
 /* meter & batang */
-.meter{margin:0 0 14px}
+.meter{margin:0 0 16px}
 .meter:last-child{margin-bottom:0}
-.meter-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.meter-head b{margin-left:auto}
+.meter-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:600}
+.meter-head b{margin-left:auto;font-family:var(--display)}
 .meter-foot{display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px 12px}
-.track{height:10px;background:var(--track);border-radius:99px;overflow:hidden;margin:6px 0 4px}
+.track{height:12px;background:var(--track);border-radius:99px;overflow:hidden;margin:7px 0 5px}
 .fill{height:100%;border-radius:99px;background:var(--s1)}
 .fill.warn{background:var(--warn)}
 .fill.over{background:var(--crit)}
 .fill.neutral{background:var(--axis)}
 
 /* grafik */
-svg.chart{width:100%;max-width:620px;height:auto;display:block;margin:0 auto}
+svg.chart{width:100%;max-width:520px;height:auto;display:block;margin:0 auto}
 .grid{stroke:var(--line);stroke-width:1}
-.axis{stroke:var(--axis);stroke-width:1}
-.tick{fill:var(--ink2);font-size:11px;font-variant-numeric:tabular-nums}
-.value{fill:var(--ink);font-size:11px;font-weight:700}
+.axis{stroke:var(--axis);stroke-width:1.4}
+.tick{fill:var(--ink2);font-size:9.5px;font-variant-numeric:tabular-nums}
+.value{fill:var(--ink);font-size:10px;font-weight:700}
 path.s1{fill:var(--s1)}
 .mark{stroke:var(--ink);stroke-width:2.5;stroke-linecap:round}
 .area{fill:var(--s1);opacity:.1}
-.line-s1{fill:none;stroke:var(--s1);stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round}
-.line-ref{fill:none;stroke:var(--axis);stroke-width:2;stroke-linecap:round}
+.line-s1{fill:none;stroke:var(--s1);stroke-width:2.6;stroke-linejoin:round;stroke-linecap:round}
+.line-ref{fill:none;stroke:var(--axis);stroke-width:2;stroke-linecap:round;stroke-dasharray:1 5}
 .dot{fill:var(--s1);stroke:var(--surface);stroke-width:2.5}
-.legend{display:flex;gap:14px;font-size:12px;color:var(--ink2);margin:0 0 8px}
-.legend.wrap{flex-wrap:wrap;gap:6px 14px;margin:0 0 10px}
-.key{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}
-.key-s1{height:3px;vertical-align:middle;background:var(--s1)}
-.key-ref{height:3px;vertical-align:middle;background:var(--axis)}
+.legend{display:flex;gap:14px;font-size:12px;font-weight:600;color:var(--ink2);margin:0 0 8px}
+.legend.wrap{flex-wrap:wrap;gap:6px 14px;margin:0 0 10px;padding:0;max-width:none}
+.key{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px}
+.key-s1{height:3px;border-radius:3px;width:14px;vertical-align:middle;background:var(--s1)}
+.key-ref{height:3px;border-radius:3px;width:14px;vertical-align:middle;background:var(--axis)}
 .key-box{background:var(--s1)}
-.key-mark{height:3px;vertical-align:middle;background:var(--ink)}
+.key-mark{height:3px;border-radius:3px;width:14px;vertical-align:middle;background:var(--ink)}
 .st-good{fill:var(--good);background:var(--good)}
 .st-late{fill:var(--warn);background:var(--warn)}
 .st-missed{fill:var(--crit);background:var(--crit)}
 .st-next{fill:var(--rest);background:var(--rest)}
-.stack{display:flex;gap:2px;height:28px;margin:10px 0}
-.seg{border-radius:6px;min-width:3px}
+.stack{display:flex;gap:3px;height:30px;margin:10px 0}
+.seg{border-radius:10px;min-width:4px}
 .c1{background:var(--s1);fill:var(--s1)}.c2{background:var(--s2);fill:var(--s2)}
 .c3{background:var(--s3);fill:var(--s3)}.c0{background:var(--rest);fill:var(--rest)}
 
@@ -203,21 +265,22 @@ path.s1{fill:var(--s1)}
 .scroll{overflow-x:auto}
 table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
 th{color:var(--ink2);font-weight:600;font-size:12px}
-th,td{padding:9px 10px 9px 0;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th,td{padding:10px 10px 10px 0;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
 tr:last-child td{border-bottom:0}
 th.num,td.num{text-align:right}
 th:last-child,td:last-child{padding-right:0}
-details{margin-top:10px}
-details summary{cursor:pointer;color:var(--link);font-size:13px;font-weight:600;padding:6px 0}
+details{margin-top:12px}
+details summary{cursor:pointer;color:var(--accent-text);font-size:13px;font-weight:700;padding:6px 0}
 
 /* form */
-input,select,button{font:inherit;min-height:42px;border-radius:12px;border:1px solid var(--axis);
-background:var(--surface);color:var(--ink);padding:8px 14px}
+input,select,button{font:inherit;min-height:44px;border-radius:999px;border:1px solid transparent;
+background:var(--soft);color:var(--ink);padding:8px 18px}
+select{padding-right:14px}
 input[type=checkbox]{min-height:0;width:18px;height:18px;padding:0;accent-color:var(--accent);vertical-align:-3px}
-button{cursor:pointer;font-weight:600;border-color:transparent;background:var(--accent);color:#fff;
+button{cursor:pointer;font-weight:650;background:var(--accent);color:#fff;
 display:inline-flex;align-items:center;justify-content:center;gap:8px}
-button:hover{filter:brightness(1.07)}
-button.ghost{background:var(--soft);color:var(--ink)}
+button:hover{filter:brightness(1.08)}
+button.ghost{background:var(--soft2);color:var(--ink)}
 button.danger{background:var(--crit-soft);color:var(--ink)}
 button.block{width:100%}
 form{margin:0}
@@ -226,47 +289,51 @@ form.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
 /* link, catatan, lampiran tugas */
 .att-box{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin-top:8px}
 .att-box .note{font-size:13px;color:var(--ink2);overflow-wrap:anywhere}
-a.att{display:inline-block;max-width:100%;padding:6px 12px;border-radius:999px;background:var(--accent-soft);
-font-size:13px;font-weight:600;overflow-wrap:anywhere}
-a.att:hover{text-decoration:none;filter:brightness(1.05)}
-.att-img{display:block;max-width:100%;max-height:180px;border-radius:12px;box-shadow:var(--shadow)}
+a.att{display:inline-block;max-width:100%;padding:6px 14px;border-radius:999px;background:var(--soft);
+font:600 12px/1.6 var(--mono);color:var(--accent-text);overflow-wrap:anywhere}
+a.att:hover{text-decoration:none;background:var(--soft2)}
+.att-img{display:block;max-width:100%;max-height:180px;border-radius:16px}
 
 /* saringan & pencarian */
-form.filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+form.filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .filters label{display:flex;flex-direction:column;gap:4px;min-width:0;font-size:12px;color:var(--ink2);
 font-weight:600}
 .filters input,.filters select{width:100%;min-width:0;font-weight:400;color:var(--ink);font-size:15px}
 .filters .wide{grid-column:1/-1}
 .filters label.check{flex-direction:row;align-items:center;gap:8px;font-size:13px}
 .filters label.check input{width:18px}
+.filters label.search{position:relative;display:block}
+.filters label.search svg.ic{position:absolute;left:16px;top:12px;color:var(--ink2);pointer-events:none}
+.filters label.search input{padding-left:44px}
 .filters .reset{text-align:center;font-size:13px}
 
 /* yang bisa diketuk: grafik dan meter menuju rincian */
-a.tap{display:block;color:inherit;border-radius:10px;margin:0 0 14px}
+a.tap{display:block;color:inherit;border-radius:16px;margin:0 0 16px;padding:4px 6px;margin-left:-6px;margin-right:-6px}
 a.tap:hover{text-decoration:none;background:var(--soft)}
 a.tap .meter{margin:0}
 svg .hit{fill:transparent}
-svg a:hover .hit,svg a:focus-visible .hit{fill:var(--accent-soft);opacity:.6}
-.hint{font-size:12px;color:var(--ink2);margin:6px 0 0}
+svg a:hover .hit,svg a:focus-visible .hit{fill:var(--accent-soft);opacity:.7}
+.hint{font-size:12px;color:var(--ink2);margin:8px 0 0}
 
 /* pilihan segmen */
-.chips{display:flex;gap:4px;overflow-x:auto;padding:4px;margin:0 0 14px;background:var(--surface);
-border-radius:999px;box-shadow:var(--shadow);width:max-content;max-width:100%}
-.chips a{border-radius:999px;padding:7px 14px;white-space:nowrap;font-size:13px;font-weight:600;color:var(--ink2)}
-.chips a:hover{text-decoration:none;color:var(--ink)}
+.chips{display:flex;gap:4px;overflow-x:auto;padding:5px;margin:0 0 16px;background:var(--soft);
+border-radius:999px;width:max-content;max-width:100%}
+.chips a{border-radius:999px;padding:8px 16px;white-space:nowrap;font-size:13px;font-weight:650;color:var(--ink2)}
+.chips a:hover{text-decoration:none;background:var(--soft2);color:var(--ink)}
 .chips a[aria-current=true]{background:var(--accent);color:#fff}
+.head .chips{margin:0}
 
 /* halaman masuk */
-.auth{max-width:400px;margin:0 auto;padding:48px 16px}
-.auth .mark-logo{width:56px;height:56px;border-radius:18px;margin:0 auto 14px}
-.auth .mark-logo svg.ic{width:30px;height:30px}
-.auth h1{text-align:center;margin-bottom:20px}
+.auth{max-width:420px;margin:0 auto;padding:56px 18px}
+.auth .mark-logo{width:64px;height:64px;border-radius:22px;margin:0 auto 16px}
+.auth .mark-logo svg.ic{width:32px;height:32px}
+.auth h1{text-align:center;margin-bottom:22px}
 .auth input{width:100%}
 .auth form{display:grid;gap:10px}
 """
 
 _ICONS = {
-    "logo": '<path d="M4 6a2 2 0 012-2h12a2 2 0 012 2v8a2 2 0 01-2 2H9l-5 4z"/><path d="M9 10h6"/>',
+    "logo": '<rect x="4" y="8" width="16" height="11" rx="4"/><path d="M12 8V4.5M9 13h.01M15 13h.01M9.5 16.5h5"/>',
     "home": '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/>',
     "wallet": '<rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10h18M16 15h1"/>',
     "check": '<rect x="4" y="4" width="16" height="16" rx="5"/><path d="M8.5 12.5l2.5 2.5 4.5-5.5"/>',
@@ -284,11 +351,21 @@ _ICONS = {
     "list": '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',
     "lock": '<rect x="5" y="11" width="14" height="10" rx="3"/><path d="M8 11V8a4 4 0 018 0v3"/>',
     "star": '<path d="M12 4l2.4 5 5.600.7-4.100 3.800 1.100 5.500-5-2.800-5 2.800 1.100-5.500L4 9.700 9.600 9z"/>',
+    "arrow": '<path d="M5 12h14M13 6l6 6-6 6"/>',
+    "back": '<path d="M19 12H5M11 6l-6 6 6 6"/>',
+    "search": '<circle cx="11" cy="11" r="6.500"/><path d="M20 20l-4.200-4.200"/>',
+    "trend": '<path d="M3 17l6-6 4 4 8-8M15 7h6v6"/>',
+    "pin": '<path d="M9 4h6l-1 6 3 3H7l3-3z"/><path d="M12 13v7"/>',
+    "filter": '<path d="M4 5h16l-6 7v6l-4 2v-8z"/>',
+    "bookmark": '<path d="M7 4h10v16l-5-4-5 4z"/>',
+    "send": '<path d="M4 12l16-8-6 16-3-7z"/>',
+    "spark": '<path d="M12 3l1.800 5.200L19 10l-5.200 1.800L12 17l-1.800-5.200L5 10l5.200-1.800zM18 16l.8 2.200L21 19l-2.200.8L18 22l-.8-2.200L15 19l2.200-.8z"/>',
 }
 
 _FAVICON = "data:image/svg+xml," + quote(
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" '
-    'fill="#2563eb"/><path d="M8 10h16v10H15l-5 4v-4H8z" fill="#fff"/></svg>'
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="10" '
+    'fill="#1e40af"/><rect x="7" y="11" width="18" height="12" rx="4" fill="#fff"/>'
+    '<circle cx="12.500" cy="17" r="1.700" fill="#1e40af"/><circle cx="19.500" cy="17" r="1.700" fill="#1e40af"/></svg>'
 )
 
 # (kunci, label, tautan, ikon)
@@ -310,7 +387,7 @@ THEMES = {"terang": "light", "gelap": "dark", "otomatis": "auto"}
 
 
 def _theme_color(theme: str) -> str:
-    colors = {"light": "#f3f5f9", "dark": "#0e1116"}
+    colors = {"light": "#faf6ee", "dark": "#17171c"}
     if theme in colors:
         return f'<meta name="theme-color" content="{colors[theme]}">'
     return "".join(
@@ -332,11 +409,13 @@ def document(title: str, body: str, theme: str = "auto") -> str:
 
 
 def _brand() -> str:
-    return f'<span class="brand"><span class="mark-logo">{icon("logo")}</span>Asisten</span>'
+    return (f'<span class="brand"><span class="mark-logo">{icon("logo")}</span>Asisten'
+            '<i class="sync" role="status" aria-label="Data tersambung dengan bot" title="Data langsung dari bot"></i>'
+            "</span>")
 
 
 def page(title: str, active: str, content: str, now: datetime, theme: str = "auto") -> str:
-    """Halaman bernavigasi untuk pengguna yang sudah masuk. Menu di bawah (HP) atau samping (layar lebar)."""
+    """Halaman bernavigasi untuk pengguna yang sudah masuk. Menu di bawah (HP) atau pil di atas (layar lebar)."""
     links = []
     for key, label, href, symbol in NAV:
         current = ' aria-current="page"' if key == active else ""
@@ -349,19 +428,17 @@ def page(title: str, active: str, content: str, now: datetime, theme: str = "aut
             ("to-light", "terang", "Ganti ke mode terang", "sun"), ("to-dark", "gelap", "Ganti ke mode gelap", "moon"))
     )
     top = (
-        f'<header class="topbar"><div class="wrap">{_brand()}<div class="actions">{switch}'
+        f'<header class="topbar"><div class="wrap">{_brand()}'
+        f'<nav class="tabs" aria-label="Menu">{"".join(links)}</nav>'
+        f'<div class="actions">{switch}'
         f'<a class="iconbtn" href="" title="Muat ulang untuk data terbaru">{icon("refresh")}Segarkan</a>'
         "</div></div></header>"
     )
     footer = (
-        f"<footer>Diperbarui {tgl(local.date())} {local:%H.%M} WIB · Hanya baca: ubah data lewat bot.</footer>"
+        f'<footer class="foot"><span class="mono">Diperbarui {tgl(local.date())} {local:%H.%M} WIB</span>'
+        "<span>Hanya baca: ubah data lewat bot.</span></footer>"
     )
-    return document(
-        title,
-        f'{top}<nav class="tabs" aria-label="Menu">{_brand()}{"".join(links)}</nav>'
-        f'<main class="wrap">{content}{footer}</main>',
-        theme,
-    )
+    return document(title, f'{top}<main class="wrap">{content}{footer}</main>', theme)
 
 
 def auth_page(title: str, content: str, theme: str = "auto") -> str:
@@ -373,26 +450,45 @@ def auth_page(title: str, content: str, theme: str = "auto") -> str:
     )
 
 
-def heading(title: str, subtitle: str = "") -> str:
+def heading(title: str, subtitle: str = "", badge_html: str = "") -> str:
     sub = f'<div class="muted">{escape(subtitle)}</div>' if subtitle else ""
-    return f'<div class="head"><h1>{escape(title)}</h1>{sub}</div>'
+    return f'<div class="head"><div><h1>{escape(title)}</h1>{sub}</div>{badge_html}</div>'
 
 
-def card(title: str, body_html: str, symbol: str = "", tone: str = "") -> str:
-    badge = f'<span class="badge-ic {tone}">{icon(symbol)}</span>' if symbol else ""
-    return f'<section class="card"><div class="card-head">{badge}<h2>{escape(title)}</h2></div>{body_html}</section>'
+def sticker(text: str, tone: str = "cobalt") -> str:
+    return f'<span class="sticker p-{tone if tone in TONES else "cobalt"}">{escape(text)}</span>'
 
 
-def columns(left_html: str, right_html: str) -> str:
-    """Dua kolom di layar lebar; di HP kiri dulu lalu kanan."""
-    return f'<div class="cols"><div>{left_html}</div><div>{right_html}</div></div>'
+def panel(inner_html: str, tone: str = "", sticker_html: str = "") -> str:
+    """Kartu bebas isi. `tone` = warna pastel panel (kosong = putih)."""
+    cls = f" panel p-{tone}" if tone in TONES else ""
+    return f'<section class="card{cls}">{sticker_html}{inner_html}</section>'
 
 
-def tile(label: str, value: str, note: str = "", strong: bool = False, symbol: str = "") -> str:
+def card_head(title: str, symbol: str = "", tone: str = "", aside: str = "") -> str:
+    mark = f'<span class="ci {tone}">{icon(symbol)}</span>' if symbol else ""
+    side = f'<span class="aside">{escape(aside)}</span>' if aside else ""
+    return f'<div class="card-head">{mark}<h2>{escape(title)}</h2>{side}</div>'
+
+
+def card(title: str, body_html: str, symbol: str = "", tone: str = "", panel_tone: str = "",
+         sticker_html: str = "", aside: str = "") -> str:
+    """`tone`: "warn" mewarnai ikon judul. `panel_tone`: warna pastel kartu (butter, mint, ...)."""
+    return panel(card_head(title, symbol, tone, aside) + body_html, panel_tone, sticker_html)
+
+
+def columns(left_html: str, right_html: str, ratio: str = "") -> str:
+    """Dua kolom di layar lebar; di HP kiri dulu lalu kanan. `ratio`: "r57" (5:7), "r75" (7:5), "tall"."""
+    extra = f" {ratio}" if ratio else ""
+    return f'<div class="cols{extra}"><div>{left_html}</div><div>{right_html}</div></div>'
+
+
+def tile(label: str, value: str, note: str = "", strong: bool = False, symbol: str = "", tone: str = "") -> str:
     mark = icon(symbol) if symbol else ""
     extra = f'<span class="note">{escape(note)}</span>' if note else ""
-    cls = "tile strong" if strong else "tile"
-    return f'<div class="{cls}"><span class="tile-label">{mark}{escape(label)}</span><b>{escape(value)}</b>{extra}</div>'
+    cls = "tile" + (" strong" if strong else "") + (f" p-{tone}" if tone in TONES else "")
+    return (f'<div class="{cls}"><span class="tile-label">{escape(label)}{mark}</span>'
+            f'<div class="tile-val"><b>{escape(value)}</b>{extra}</div></div>')
 
 
 def tiles(*items_html: str) -> str:
@@ -400,9 +496,9 @@ def tiles(*items_html: str) -> str:
 
 
 def hero(label: str, value: str, note: str = "", share: float | None = None, over: bool = False,
-         extras: Sequence[tuple[str, str]] = ()) -> str:
-    """Angka utama halaman. `share` (0-100) = batang pemakaian."""
-    html = f'<section class="hero"><div class="hero-label">{escape(label)}</div>' \
+         extras: Sequence[tuple[str, str]] = (), flat: bool = False) -> str:
+    """Angka utama halaman. `share` (0-100) = batang pemakaian. `flat`: kotak putih di dalam panel pastel."""
+    html = f'<section class="hero{" flat" if flat else ""}"><div class="hero-label">{escape(label)}</div>' \
            f'<span class="hero-value">{escape(value)}</span>'
     if share is not None:
         cls = ' class="over"' if over else ""
@@ -419,6 +515,11 @@ def pill(text: str, tone: str = "") -> str:
     return f'<span class="pill {tone}">{escape(text)}</span>'
 
 
+def lead_icon(symbol: str, tone: str = "butter") -> str:
+    """Kotak ikon berwarna di awal baris daftar (mis. jenis transaksi)."""
+    return f'<span class="lic p-{tone if tone in TONES else "butter"}">{icon(symbol)}</span>'
+
+
 def item(title_html: str, sub: str = "", lead_html: str = "", trail_html: str = "") -> str:
     """Satu baris daftar."""
     below = f'<span class="sub">{escape(sub)}</span>' if sub else ""
@@ -433,8 +534,17 @@ def empty(text: str) -> str:
     return f'<div class="empty">{escape(text)}</div>'
 
 
-def more(href: str, text: str) -> str:
-    return f'<a class="more" href="{escape(href)}">{escape(text)}</a>'
+def more(href: str, text: str, solid: bool = False) -> str:
+    """Tombol pil menuju halaman lain. Teks berawalan "‹" = tautan kembali (panah ke kiri)."""
+    if text.startswith("‹"):
+        return f'<a class="more" href="{escape(href)}">{icon("back")}{escape(text.lstrip("‹ "))}</a>'
+    cls = "more solid" if solid else "more"
+    return f'<a class="{cls}" href="{escape(href)}">{escape(text)}{icon("arrow")}</a>'
+
+
+def searchbar(href: str, text: str) -> str:
+    """Kotak cari yang membuka halaman pencarian (tanpa JavaScript)."""
+    return f'<a class="searchbar" href="{escape(href)}">{icon("search")}<span>{escape(text)}</span><b>Cari</b></a>'
 
 
 def table(headers: Sequence[str], rows: Sequence[Sequence[object]], numeric: Sequence[int] = ()) -> str:

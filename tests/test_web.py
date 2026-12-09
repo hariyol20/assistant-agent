@@ -230,7 +230,7 @@ def test_ganti_tema_terang_gelap_dan_otomatis(web, session_factory):
     cookie = response.headers["set-cookie"].lower()
     assert "dash_theme=light" in cookie and "path=/dashboard" in cookie and "secure" in cookie
     for path in ("/dashboard", "/dashboard/keuangan", "/dashboard/tugas", "/dashboard/lowongan", "/dashboard/akun",
-                 "/dashboard/login"):
+                 "/dashboard/analitik", "/dashboard/login"):
         assert '<html lang="id" data-theme="light">' in web.get(path).text, path
 
     web.get("/dashboard/tema/gelap")
@@ -275,3 +275,28 @@ def test_login_sandi_dan_kunci(make_client, session_factory, monkeypatch):
         assert bad.status_code == 401 and stored not in bad.text
     locked = client.post("/dashboard/login", content=f"sandi={PASSWORD}", follow_redirects=False)
     assert locked.status_code == 401 and COOKIE not in locked.headers.get("set-cookie", "")
+
+
+# --- tampilan baru (panel pastel, navigasi pil, halaman analitik) -------------------
+
+def test_halaman_analitik(web, session_factory):
+    seed(session_factory)
+    sign_in(web, session_factory)
+    for query in ("", "?hari=7", "?hari=0", "?hari=abc", "?hari=999"):
+        page = web.get(f"/dashboard/analitik{query}")
+        assert page.status_code == 200, query
+        for text in ("Analitik", "Tepat waktu", "Tugas aktif", "Corong lowongan", "Selesai tepat waktu per minggu"):
+            assert text in page.text, (query, text)
+        assert "<script" not in page.text
+    assert 'aria-current="true">7 hari' in web.get("/dashboard/analitik?hari=7").text
+
+
+def test_beranda_memakai_panel_pastel_dan_tautan_analitik(web, session_factory):
+    seed(session_factory)
+    sign_in(web, session_factory)
+    page = web.get("/dashboard").text
+    for hook in ("p-butter", "p-mint", "p-lavender", "/dashboard/analitik", 'class="sync"', '<nav class="tabs"'):
+        assert hook in page, hook
+    # dua tema selalu ada di CSS: terang bawaan, gelap lewat perangkat atau pilihan pengguna
+    assert "prefers-color-scheme:dark" in page and ":root[data-theme=dark]" in page
+    assert "https://" not in page.split("<style>")[1].split("</style>")[0]  # tanpa font/CDN luar

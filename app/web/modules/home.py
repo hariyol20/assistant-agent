@@ -12,7 +12,20 @@ from app.finance.fmt import WIB, rp, rp_round, tgl, today_wib
 from app.finance.report_data import TodayFigures, today_figures
 from app.finance.service import current_cycle
 from app.models import JobListing, Task
-from app.web.layout import card, columns, empty, heading, hero, item, item_list, more, tile, tiles
+from app.web.layout import (
+    card_head,
+    columns,
+    empty,
+    hero,
+    icon,
+    item,
+    item_list,
+    more,
+    panel,
+    sticker,
+    tile,
+    tiles,
+)
 
 MAX_TASKS = 10
 
@@ -30,6 +43,7 @@ class View:
     jobs_applied: int
     jobs_interview: int
     greeting: str = "Hari ini"
+    time_label: str = ""
 
 
 def greeting_for(hour: int) -> str:
@@ -66,6 +80,7 @@ def load(s: Session, now: datetime) -> View:
         tasks_today_total=len(tasks), overdue=overdue, jobs_new=jobs_new,
         jobs_saved=jobs.get("saved", 0), jobs_applied=jobs.get("applied", 0),
         jobs_interview=jobs.get("interview", 0), greeting=greeting_for(now.astimezone(WIB).hour),
+        time_label=f"{now.astimezone(WIB):%H.%M} WIB",
     )
 
 
@@ -82,37 +97,64 @@ def _money_hero(t: TodayFigures) -> str:
     share = 100 * t.flex_spent_today / t.flex_allowance if t.flex_allowance > 0 else 100 if t.flex_spent_today else 0
     return hero("Sisa jatah hari ini", _left(left),
                 f"Terpakai {rp(t.flex_spent_today)} dari jatah {rp_round(t.flex_allowance)}",
-                share=share, over=left < 0, extras=extras)
+                share=share, over=left < 0, extras=extras, flat=True)
 
 
-def render(v: View) -> str:
-    html = heading(v.greeting, v.date_label)
-    html += _money_hero(v.finance) if v.finance else ""
-
-    money = "" if v.finance else empty("Belum ada siklus berjalan.")
+def _sentence(v: View) -> str:
+    """Satu kalimat ringkas dari angka hari ini (disusun kode, bukan LLM)."""
+    parts = [f"{v.tasks_today_total} tugas terbuka hari ini" if v.tasks_today_total
+             else "Tidak ada tugas terbuka hari ini"]
+    if v.overdue:
+        parts.append(f"{v.overdue} tugas lewat jadwal")
     if v.bills:
-        money += item_list([item(escape(line)) for line in v.bills])
-    elif v.finance:
-        money += empty("Tidak ada tagihan yang perlu diperhatikan.")
-    finance_card = card("Keuangan", money + more("/dashboard/keuangan", "Lihat detail keuangan"), "wallet")
+        parts.append(f"{len(v.bills)} tagihan menunggu perhatian")
+    return ", ".join(parts) + "."
 
+
+def _todo_panel(v: View) -> str:
+    stamp = " · ".join(x for x in (v.date_label, v.time_label) if x)
+    head = (f'<div class="greet"><div class="stamp">{escape(stamp)}</div><h1>{escape(v.greeting)}</h1></div>'
+            f"<p>{escape(_sentence(v))}</p>")
+    title = f'<div class="card-head sect"><span class="ci">{icon("check")}</span><h2>To-Do hari ini</h2></div>'
     if v.tasks_today:
-        todo = item_list([
-            item(escape(title), lead_html=f'<span class="lead">{escape(clock or "hari ini")}</span>')
-            for clock, title in v.tasks_today
+        rows = item_list([
+            item(escape(text), lead_html=f'<span class="lead">{escape(clock or "hari ini")}</span>',
+                 trail_html=f'<span class="muted">{icon("clock")}</span>')
+            for clock, text in v.tasks_today
         ])
         if v.tasks_today_total > len(v.tasks_today):
-            todo += f'<p class="muted small">…dan {v.tasks_today_total - len(v.tasks_today)} lagi.</p>'
+            rows += f'<p class="muted small">…dan {v.tasks_today_total - len(v.tasks_today)} lagi.</p>'
     else:
-        todo = empty("Tidak ada tugas terbuka hari ini.")
+        rows = empty("Tidak ada tugas terbuka hari ini.")
     if v.overdue:
-        todo += f'<div class="notice">⚠️ {v.overdue} tugas lewat jadwal (7 hari terakhir).</div>'
-    todo_card = card("To-Do hari ini", todo + more("/dashboard/tugas", "Lihat detail to-do"), "check")
+        rows += f'<div class="notice">⚠️ {v.overdue} tugas lewat jadwal (7 hari terakhir).</div>'
+    badge = sticker(f"{v.tasks_today_total} agenda hari ini") if v.tasks_today_total else ""
+    return panel(head + title + rows + more("/dashboard/tugas", "Lihat detail to-do", solid=True), "butter", badge)
 
-    jobs = tiles(
-        tile("Baru, skor 70+", str(v.jobs_new), "7 hari terakhir", strong=True),
+
+def _finance_panel(v: View) -> str:
+    inner = card_head("Keuangan", "wallet", aside="" if v.finance else "Belum ada siklus berjalan")
+    inner += _money_hero(v.finance) if v.finance else ""
+    if v.bills:
+        inner += item_list([item(escape(line), lead_html=f'<span class="ci warn">{icon("pin")}</span>')
+                            for line in v.bills])
+    elif v.finance:
+        inner += empty("Tidak ada tagihan yang perlu diperhatikan.")
+    else:
+        inner += empty("Catat gaji lewat bot untuk memulai siklus.")
+    return panel(inner + more("/dashboard/keuangan", "Lihat detail keuangan"), "mint")
+
+
+def _jobs_panel(v: View) -> str:
+    head = card_head("Lowongan", "briefcase", aside="7 hari terakhir")
+    body = tiles(
+        tile("Baru, skor 70+", str(v.jobs_new), strong=True, tone="cobalt"),
         tile("Disimpan", str(v.jobs_saved)), tile("Dilamar", str(v.jobs_applied)),
         tile("Wawancara", str(v.jobs_interview)),
     )
-    jobs_card = card("Lowongan", jobs + more("/dashboard/lowongan", "Lihat detail lowongan"), "briefcase")
-    return html + columns(todo_card, finance_card + jobs_card)
+    return panel(head + body + more("/dashboard/lowongan", "Lihat detail lowongan"), "lavender")
+
+
+def render(v: View) -> str:
+    html = columns(_todo_panel(v), _finance_panel(v) + _jobs_panel(v), "r57 tall")
+    return html + more("/dashboard/analitik", "Lihat analitik lengkap")

@@ -638,6 +638,24 @@ Tes parsing wajib (fungsi kode): 25rb=25000; 20k=20000; 2,5jt=2500000; 1,8jt=180
   (`bare_task_query`); sebelumnya dibalas "Tugasnya apa?" atau dianggap "selesai".
 - Tes: `tests/test_attachments.py`, `tests/test_task_fixes.py`.
 
+## 11q. Dashboard mengikuti rancangan "UI dashboard Moderen" (9 Des 2026; tanpa migrasi, tetap tanpa JavaScript)
+Referensi: folder `UI dashboard Moderen/` di luar repo (5 halaman HTML hasil Stitch: beranda, analytics, riwayat
+transaksi, to-do, lowongan). Yang diambil: latar krem hangat, panel pastel (butter/mint/peach/lavender/rose) dengan
+kobalt sebagai warna utama, kotak putih di dalam panel, sudut sangat bulat, navigasi pil di atas (HP: bar bawah),
+angka KPI besar, stiker miring, kotak cari + pil segmen, ikon SVG inline. Mode gelap = pastel yang diredam
+(charcoal hangat `#17171c`, bukan hitam) dengan token yang sama; terang/gelap/ikuti HP tetap lewat `data-theme`.
+- `app/web/layout.py` ditulis ulang: token `_LIGHT`/`_DARK` harus berisi nama variabel yang sama (ada tes);
+  komponen baru `panel`, `card_head`, `sticker`, `lead_icon`, `searchbar`; `card(..., panel_tone=, sticker_html=,
+  aside=)`, `tile(..., tone=)`, `hero(..., flat=)`, `heading(..., badge_html)`, `columns(..., "r57"/"r75"/"tall")`,
+  `more(..., solid=)`. Panel pastel = kelas `p-<warna>`; nilai tak dikenal jatuh ke putih.
+- Halaman baru `/dashboard/analitik?hari=` (`app/web/modules/analytics.py`): KPI (tepat waktu, tugas aktif, lowongan
+  skor 70+, tagihan) + grafik mingguan to-do + corong lowongan; memakai kembali `task_data`, `job_data`, `bill_lines`.
+  Tidak masuk menu (tetap 5 tab); dibuka dari tombol di Beranda.
+- Font: sistem perangkat (`ui-rounded`/Segoe UI) karena CSP melarang CDN; Fredoka/Noto Sans pada referensi TIDAK
+  dimuat. Bila ingin persis, font perlu disajikan sendiri (`font-src 'self'`), keputusan pengguna.
+- Daftar transaksi: ikon jenis (pemasukan/pengeluaran) dan nominal pengeluaran berawalan "-".
+- Interaktivitas referensi (filter/tab via JS) diganti tautan/form GET yang sudah ada (halaman cari).
+
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
 - Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python

@@ -18,7 +18,7 @@ from app.web.layout import (
     icon,
     item,
     item_list,
-    more,
+    searchbar,
     table,
     tile,
     tiles,
@@ -75,7 +75,7 @@ def _matches(d: JobData) -> str:
         body = empty("Belum ada lowongan skor 70+ yang menunggu.")
     if d.mid_count:
         body += f'<p class="muted small">Ada {d.mid_count} lagi dengan skor 50-69: ketik "lowongan lain" di bot.</p>'
-    return card("Cocok, belum ditindaklanjuti", body, "star")
+    return card("Cocok, belum ditindaklanjuti", body, "spark", panel_tone="lavender")
 
 
 def _board(d: JobData) -> str:
@@ -89,7 +89,8 @@ def _board(d: JobData) -> str:
                 f"sejak {tgl(j.status_day, False)}" if j.status_day else "")
             items.append(_job(j, note))
         body += f"<h3>{BOARD_LABEL[status]} ({len(rows)})</h3>{item_list(items)}"
-    return card("Papan lamaran", body or empty("Belum ada yang disimpan atau dilamar."), "briefcase")
+    return card("Papan lamaran", body or empty("Belum ada yang disimpan atau dilamar."), "briefcase",
+                panel_tone="butter")
 
 
 def _funnel(d: JobData) -> str:
@@ -161,16 +162,15 @@ def render(view: View) -> str:
     waiting = len(d.matches)
     summary = tiles(
         tile("Cocok menunggu", f"{waiting}{'+' if waiting >= 10 else ''}", "skor 70+, 14 hari", strong=True,
-             symbol="star"),
-        tile("Disimpan", str(len(d.board["saved"])), symbol="list"),
-        tile("Dilamar", str(len(d.board["applied"])), symbol="briefcase"),
-        tile("Wawancara", str(len(d.board["interview"])), symbol="calendar"),
+             symbol="star", tone="cobalt"),
+        tile("Disimpan", str(len(d.board["saved"])), symbol="bookmark", tone="lavender"),
+        tile("Dilamar", str(len(d.board["applied"])), symbol="send", tone="mint"),
+        tile("Wawancara", str(len(d.board["interview"])), symbol="calendar", tone="butter"),
     )
-    summary += more(JOB_PATH, "Cari & saring lowongan")
+    summary += searchbar(JOB_PATH, "Cari posisi, perusahaan, keahlian, atau lokasi…")
     return (
-        heading("Lowongan", "Rekomendasi saja: melamar tetap kamu yang lakukan.") + summary
-        + columns(_matches(d), _board(d))
-        + _chips(d.days)
+        heading("Lowongan", "Rekomendasi saja: melamar tetap kamu yang lakukan.", _chips(d.days)) + summary
+        + columns(_matches(d), _board(d), "r75")
         + columns(_funnel(d) + _reasons(d), _trend(d) + _scores(d) + _health(view) + card(
-            "Unduh data", EXPORT_FORM, "download"))
+            "Unduh data", EXPORT_FORM, "download", panel_tone="butter"))
     )

@@ -24,7 +24,7 @@ from app.finance.export import ExportRequest, build_export
 from app.messaging.telegram import TelegramAdapter
 from app.models import TaskAttachment
 from app.web import auth, layout, search_data
-from app.web.modules import account, attachments, finance, home, jobs, search, tasks
+from app.web.modules import account, analytics, attachments, finance, home, jobs, search, tasks
 
 COOKIE = "dash_sid"
 THEME_COOKIE = "dash_theme"  # preferensi tampilan saja, bukan rahasia
@@ -187,6 +187,17 @@ def jobs_page(request: Request, hari: str = "30", settings: Settings = Depends(g
         return _html(layout.page("Lowongan", "jobs", jobs.render(view), now, _theme(request)))
 
     return authed(request, settings, provider, "jobs", handle)
+
+
+@router.get("/analitik")
+def analytics_page(request: Request, hari: str = "30", settings: Settings = Depends(get_settings),
+                   provider: FactoryProvider = Depends(get_session_factory)) -> Response:
+    def handle(s: Session, now: datetime, _: str) -> Response:
+        days = int(hari) if hari in ("0", "7", "30") else 30
+        body = analytics.render(analytics.load(s, now, days), days)
+        return _html(layout.page("Analitik", "home", body, now, _theme(request)))
+
+    return authed(request, settings, provider, "analytics", handle)
 
 
 @router.get("/keuangan/cari")

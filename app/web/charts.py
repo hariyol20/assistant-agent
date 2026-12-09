@@ -97,10 +97,10 @@ def _frame(height: int, top_value: int, label: str, linked: bool = False) -> tup
 
 
 def _column(x: float, width: float, base: float, height: float, cls: str, title: str) -> str:
-    """Kolom dengan ujung atas membulat 4px dan dasar rata."""
+    """Kolom dengan ujung atas membulat 7px dan dasar rata."""
     if height <= 0:
         return ""
-    r = min(4.0, width / 2, height)
+    r = min(7.0, width / 2, height)
     top = base - height
     return (
         f'<path class="{cls}" d="M{x:.1f},{base:.1f} V{top + r:.1f} Q{x:.1f},{top:.1f} {x + r:.1f},{top:.1f} '
@@ -117,7 +117,7 @@ def daily_columns(points: list[tuple[str, int | None]], label: str = "Pengeluara
     top = nice_max(max((v for _, v in points if v), default=0))
     out, base, plot = _frame(170, top, label, linked=bool(hrefs))
     slot = (WIDTH - _LEFT - _RIGHT) / len(points)
-    width = max(1.0, min(24.0, slot - 2))
+    width = max(1.0, min(34.0, slot - 2))
     step = max(1, len(points) // 5)
     for i, (day, value) in enumerate(points):
         x = _LEFT + slot * i + (slot - width) / 2
@@ -190,7 +190,7 @@ def count_columns(points: list[tuple[str, int, str]], label: str = "Jumlah per h
     top = _count_max(max(v for _, v, _ in points))
     out, base, plot = _frame(150, top, label, linked=bool(hrefs))
     slot = (WIDTH - _LEFT - _RIGHT) / len(points)
-    width = max(1.0, min(24.0, slot - 4))
+    width = max(1.0, min(34.0, slot - 4))
     for i, (tick, value, title) in enumerate(points):
         x = _LEFT + slot * i + (slot - width) / 2
         column = _column(x, width, base, plot * value / top, "s1", f"{title}: {value} {unit}")
@@ -210,7 +210,7 @@ def stacked_columns(columns: list[tuple[str, list[int]]], series: list[tuple[str
     top = _count_max(max(sum(values) for _, values in columns))
     out, base, plot = _frame(180, top, label, linked=bool(hrefs))
     slot = (WIDTH - _LEFT - _RIGHT) / len(columns)
-    width = min(24.0, slot * 0.6)
+    width = min(34.0, slot * 0.6)
     for i, (tick, values) in enumerate(columns):
         x = _LEFT + slot * i + (slot - width) / 2
         y = base
@@ -250,7 +250,7 @@ def cycle_columns(bars: list[CycleBar], label: str = "Perbandingan siklus") -> s
     top = nice_max(max(max(b.spent, b.budget) for b in bars))
     out, base, plot = _frame(180, top, label, linked=any(b.href for b in bars))
     slot = (WIDTH - _LEFT - _RIGHT) / len(bars)
-    width = min(24.0, slot * 0.6)
+    width = min(34.0, slot * 0.6)
     for i, b in enumerate(bars):
         center = _LEFT + slot * i + slot / 2
         height = plot * b.spent / top

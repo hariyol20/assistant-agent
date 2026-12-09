@@ -13,7 +13,7 @@ from app.jobs.report_data import _listing
 from app.tasks.attachments import attachments_for
 from app.tasks.report_data import file_refs
 from app.web import search_data as data
-from app.web.layout import card, empty, heading, item, item_list, more, pill
+from app.web.layout import card, empty, heading, icon, item, item_list, lead_icon, more, pill
 from app.web.modules.attachments import Budget, details_html
 from app.web.modules.jobs import _job
 
@@ -35,7 +35,8 @@ def _field(label: str, control: str) -> str:
 
 
 def _search_box(value: str, hint: str) -> str:
-    return (f'<label class="wide"><span>Cari</span><input type="search" name="q" value="{escape(value)}" '
+    return (f'<label class="wide search"><span class="sr">Cari</span>{icon("search")}'
+            f'<input type="search" name="q" value="{escape(value)}" '
             f'maxlength="{data.MAX_QUERY}" placeholder="{escape(hint)}"></label>')
 
 
@@ -109,8 +110,9 @@ def transactions(s: Session, now: datetime, f: data.TxFilter) -> str:
         total += f" · masuk {rp(result.earned)}"
     rows = [
         item(escape(desc), f"{tgl(day, False)} {day.year} · {'Pemasukan' if kind == 'income' else cat}",
+             lead_html=lead_icon("trend", "mint") if kind == "income" else lead_icon("wallet", "butter"),
              trail_html=f'<span class="amount{" in" if kind == "income" else ""}">'
-                        f'{"+" if kind == "income" else ""}{rp(amount)}</span>')
+                        f'{"+" if kind == "income" else "-"}{rp(amount)}</span>')
         for day, kind, cat, desc, amount in result.rows
     ]
     body = f"<p><b>{total}</b></p>" + (item_list(rows) if rows else empty("Tidak ada yang cocok."))
