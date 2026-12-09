@@ -13,6 +13,7 @@ from app.finance.parsing import (
     parse_amount,
     parse_date,
     parse_items,
+    parse_money,
     yes_no,
 )
 
@@ -59,6 +60,37 @@ def test_nominal_wajib(text, expected):
 )
 def test_nominal_variasi(text, expected):
     assert parse_amount(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        # gaya Indonesia
+        ("18.000", 18_000), ("18.000,00", 18_000), ("1.234.567", 1_234_567), ("1.234.567,50", 1_234_568),
+        ("Rp 18.000,-", 18_000), ("Rp. 18.000", 18_000), ("Rp18.000,00", 18_000), ("IDR 18.000", 18_000),
+        ("Rp 18.000.-", 18_000), ("18.000/-", 18_000),
+        # gaya Inggris
+        ("18,000", 18_000), ("18,000.00", 18_000), ("IDR 18,000.00", 18_000), ("1,234,567.00", 1_234_567),
+        ("1,234,567.49", 1_234_567), ("Rp1,550,000.00", 1_550_000), ("18,000.00 IDR", 18_000),
+        # tanpa pemisah, spasi, apostrof
+        ("18000", 18_000), ("18000.00", 18_000), ("1550000", 1_550_000), ("18 000", 18_000),
+        ("1 550 000", 1_550_000), ("18'000", 18_000), ("TOTAL: 125.500", 125_500), ("Total Rp 45,500", 45_500),
+        # akhiran singkatan
+        ("18rb", 18_000), ("1,5jt", 1_500_000), ("2 juta", 2_000_000),
+    ],
+)
+def test_parse_money_menyesuaikan_gaya_struk(raw, expected):
+    assert parse_money(raw) == expected
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [None, "", "   ", "abc", "dua puluh", "kopi 18000", "18.000 50.000", "30.000 dan 40.000", "1.234,567",
+     "1800.000", "18.00", "1.5", "12", "0", "99", "1,2,3", "1.234,567,89", "18,000,00", "99999999999",
+     "Rp", "18.000 kopi", "18,00.000"],
+)
+def test_parse_money_menolak_yang_meragukan(raw):
+    assert parse_money(raw) is None
 
 
 @pytest.mark.parametrize("text", ["", "abc", "5", "2 porsi", "25rb 3rb", "1,2345rb", "0", "rb"])

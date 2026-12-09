@@ -119,7 +119,7 @@ def test_vision_respons_aneh_jadi_llm_error(data):
      # Bukti QRIS BCA (9 Des 2026): gaya Inggris dengan sen.
      ("18,000.00", 18_000), ("IDR 18,000.00", 18_000), ("IDR18,000.00", 18_000), ("18,000.00 IDR", 18_000),
      ("Total: IDR 1,550,000.00", 1_550_000), ("18000.00", 18_000), ("Rp18.000,00", 18_000), (18000.0, 18_000),
-     (18000.5, None)],
+     (18000.5, 18_001)],
 )
 def test_parse_total(raw, value):
     assert receipt.parse_total(raw) == value
@@ -236,6 +236,23 @@ def test_foto_tidak_terpakai(session_factory, vision, msg, expected):
     box = PhotoAdapter()
     assert send(session_factory, box, vision, msg) == "receipt_failed"
     assert box.sent == [expected] and transactions(session_factory) == []
+
+
+@pytest.mark.parametrize("code", ["USD", "sgd", "Rp", "IDR", "", None])
+def test_mata_uang(session_factory, code):
+    box = PhotoAdapter()
+    intent = send(session_factory, box, FakeVision(REPORT | {"currency": code, "total": "1,500.00"}))
+    if code in ("USD", "sgd"):
+        assert intent == "receipt_failed" and code.upper() in box.sent[0] and "rupiah" in box.sent[0]
+    else:
+        assert intent == "receipt" and "Rp1.500" in box.sent[0]
+
+
+def test_koreksi_total_dengan_gaya_angka_apa_pun(session_factory):
+    send(session_factory, PhotoAdapter(), FakeVision(REPORT))
+    assert "Rp18.000" in say(session_factory, "2", "IDR 18,000.00")
+    assert "Rp1.234.568" in say(session_factory, "3", "total 1.234.567,50")
+    assert "Rp18.000" in say(session_factory, "4", "Rp 18.000,-")
 
 
 def test_gagal_model_dicatat(session_factory):

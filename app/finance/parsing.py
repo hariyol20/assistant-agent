@@ -9,7 +9,7 @@ import calendar
 import re
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 # --- Nominal ----------------------------------------------------------------------
 
@@ -121,6 +121,62 @@ def parse_amount(text: str | None) -> int | None:
     if s[: t.start].strip() or s[t.end :].strip(" .,"):
         return None
     return t.value
+
+
+# --- Nominal dari struk: format mengikuti struknya --------------------------------
+
+MONEY_MIN, MONEY_MAX = 100, 1_000_000_000  # rupiah; di luar ini hampir pasti salah baca
+_MONEY_WORDS_RE = re.compile(r"(?<![a-z])(?:rp|idr|rupiah|total|jumlah)(?![a-z])\.?", re.IGNORECASE)
+_MONEY_SUFFIX_RE = re.compile(r"\d\s*(?:ribu|rb|juta|jt|k)(?![a-z])", re.IGNORECASE)
+_MONEY_SPACED_RE = re.compile(r"\d{1,3}(?: \d{3})+(?:[.,]\d{1,2})?")
+_MONEY_TOKEN_RE = re.compile(r"\d(?:[\d.,'’]*\d)?")
+
+
+def _grouped(groups: list[str]) -> bool:
+    """Kelompok ribuan sah: yang pertama 1-3 digit, sisanya tepat 3 digit."""
+    return 1 <= len(groups[0]) <= 3 and all(len(g) == 3 for g in groups[1:])
+
+
+def _money_number(token: str) -> Decimal | None:
+    """Satu angka dengan pemisah apa pun -> nilai. Pemisah dibaca dari POLANYA, bukan dari daftar format:
+    titik/koma yang diikuti tepat 3 digit = ribuan (konteks rupiah), diikuti 1-2 digit = sen."""
+    token = token.replace("'", "").replace("’", "")
+    seps = re.findall(r"[.,]", token)
+    if not seps:
+        return Decimal(token)
+    groups = re.split(r"[.,]", token)
+    head, tail = groups[:-1], groups[-1]
+    if len(tail) == 3:  # ribuan: semua pemisah harus sama ("1.234.567" atau "1,234,567")
+        return Decimal("".join(groups)) if len(set(seps)) == 1 and _grouped(groups) else None
+    if len(tail) in (1, 2):  # sen: pemisah terakhir desimal, sisanya (bila ada) ribuan dengan tanda berbeda
+        if len(head) > 1 and (len(set(seps[:-1])) != 1 or seps[0] == seps[-1] or not _grouped(head)):
+            return None
+        return Decimal("".join(head) + "." + tail)
+    return None
+
+
+def parse_money(raw: str | None) -> int | None:
+    """Total dari struk/bukti bayar -> rupiah bulat, apa pun gaya penulisannya: "18.000", "18,000.00",
+    "Rp 18.000,-", "IDR18,000.00", "18 000", "1.234.567,50", "18000", "18rb". Teks lain di dalamnya
+    (kata, dua angka) -> None. Sen dibulatkan ke rupiah terdekat."""
+    text = _MONEY_WORDS_RE.sub(" ", str(raw or "")).replace(":", " ").strip()
+    if not text:
+        return None
+    if _MONEY_SUFFIX_RE.search(text):
+        return parse_amount(text)
+    text = re.sub(r"\s*[.,/]?\s*[-–]+\s*$", "", text).strip()  # ",-" ".-" "/-" di ujung
+    if not re.fullmatch(r"[\d.,'’ ]+", text):
+        return None
+    if _MONEY_SPACED_RE.fullmatch(text):
+        text = text.replace(" ", "")
+    tokens = _MONEY_TOKEN_RE.findall(text)
+    if len(tokens) != 1 or re.sub(r"[\d.,'’]", "", text).strip():
+        return None
+    value = _money_number(tokens[0])
+    if value is None:
+        return None
+    rupiah = int(value.quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    return rupiah if MONEY_MIN <= rupiah <= MONEY_MAX else None
 
 
 # --- Tanggal ----------------------------------------------------------------------

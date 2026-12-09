@@ -589,6 +589,11 @@ Tes parsing wajib (fungsi kode): 25rb=25000; 20k=20000; 2,5jt=2500000; 1,8jt=180
   nominal ("45rb") atau kategori ("makan") mengoreksi; pesan lain membatalkan; kedaluwarsa 30 menit (pending).
 - Kode memvalidasi total (`parse_amount`) dan tanggal (maks. 31 hari ke belakang, selain itu hari ini).
   Keterangan foto (caption) menang untuk deskripsi dan kategori. Foto tidak disimpan.
+- Nominal struk dibaca `parsing.parse_money` (bukan daftar format): pemisah dibaca dari POLA angkanya (titik/koma +
+  tepat 3 digit = ribuan, + 1-2 digit = sen; "18.000", "18,000.00", "Rp 18.000,-", "18 000", "1.234.567,50", "18rb"),
+  sen dibulatkan, yang meragukan ("1.234,567", "18.000 50.000", kata di dalamnya) ditolak. Model juga melaporkan
+  mata uang; selain IDR/Rp bot menolak mencatat (tidak ada konversi). Koreksi total dari pengguna memakai pembaca yang sama.
+  Kasus nyata: bukti QRIS BCA menulis "IDR 18,000.00" dan sempat ditolak (9 Des).
 - Uji nyata 9 Des dengan struk SINTETIS: total, tanggal, kategori benar (~2 detik). Struk asli: lihat status.
 
 ## 11n. Dashboard interaktif (9 Des 2026; tanpa migrasi, tetap tanpa JavaScript dan hanya baca)

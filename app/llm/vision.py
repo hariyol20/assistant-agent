@@ -36,7 +36,10 @@ TOOL = {
             "properties": {
                 "is_receipt": {"type": "boolean", "description": "false bila foto bukan struk/bukti bayar"},
                 "merchant": {"type": "string", "description": "nama toko/penyedia, mis. Indomaret, PLN"},
-                "total": {"type": "string", "description": "total dibayar seperti tercetak, mis. 45.500"},
+                "total": {"type": "string", "description": "total dibayar, salin PERSIS seperti tercetak termasuk "
+                                                           "titik/koma/sen (mis. 45.500 atau 45,500.00), jangan diubah"},
+                "currency": {"type": "string", "description": "kode mata uang yang tercetak: IDR bila Rp/IDR/Rupiah; "
+                                                              "USD, SGD, dst. bila lain; kosong bila tak tertulis"},
                 "date": {"type": "string", "description": "tanggal transaksi YYYY-MM-DD, kosong bila tak terbaca"},
                 "summary": {"type": "string", "description": "barang yang dibeli, maks. 6 kata; kosong bila tidak "
                                                              "dirinci (mis. bukti transfer/QRIS)"},

@@ -12,7 +12,7 @@ from app.config import Settings
 from app.db import SessionFactory
 from app.errors import log_error
 from app.finance.fmt import rp, tgl, today_wib
-from app.finance.parsing import DEFAULT_CATEGORY, guess_category, normalize, parse_amount, yes_no
+from app.finance.parsing import DEFAULT_CATEGORY, guess_category, normalize, parse_money, yes_no
 from app.finance.service import (
     Ctx,
     Draft,
@@ -33,7 +33,10 @@ REPLY_TOO_BIG = "Fotonya kebesaran. Kirim sebagai foto biasa (bukan file) ya."
 REPLY_BUSY = "Kuota baca struk lagi penuh. Coba lagi sebentar, atau ketik aja totalnya."
 REPLY_FAILED = "Struknya belum bisa kubaca sekarang. Coba kirim lagi atau ketik aja, mis. \"belanja 45rb\"."
 REPLY_NOT_RECEIPT = "Itu kayaknya bukan struk. Kalau mau dicatat, ketik aja, mis. \"belanja 45rb\"."
-REPLY_NO_TOTAL = "Totalnya nggak kebaca. Foto lagi yang lebih jelas, atau ketik aja, mis. \"belanja 45rb\"."
+RUPIAH = {"", "IDR", "RP", "RUPIAH"}
+REPLY_FOREIGN = ('Struk ini dalam {code}, sedangkan aku cuma mencatat rupiah. '
+                 'Ketik aja totalnya dalam rupiah, mis. "belanja 45rb".')
+REPLY_NO_TOTAL ="Totalnya nggak kebaca. Foto lagi yang lebih jelas, atau ketik aja, mis. \"belanja 45rb\"."
 
 _URL_RE = re.compile(r"(?:https?://|www\.)\S+", re.I)
 _NOT_ITEMS_RE = re.compile(r"pembayaran|transfer|qris|transaksi|berhasil", re.I)
@@ -55,15 +58,13 @@ def _clean(value: Any, limit: int) -> str:
 
 
 def parse_total(raw: Any) -> int | None:
-    """"30.000", "Rp 30,000", "IDR 30,000.00", "30000.00", "Rp30.000,-" -> 30000.
+    """Total seperti tercetak di struk -> rupiah bulat, apa pun gaya angkanya (lihat parsing.parse_money).
     Selain satu nominal -> None."""
-    if isinstance(raw, int | float) and not isinstance(raw, bool):
-        return int(raw) if raw > 0 and raw == int(raw) else None
-    text = re.sub(r"(?i)^\s*(?:total\s*:?\s*)?(?:idr\s*)?", "", str(raw or ""))
-    text = re.sub(r"(?i)\s*idr\s*$", "", text).strip()
-    text = re.sub(r"[.,]\s*[-–]+$", "", text)
-    text = re.sub(r"(?<=\d{3})[.,]00$", "", text)  # sen nol di ujung
-    return parse_amount(text)
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int | float):
+        return parse_money(f"{raw:.2f}".rstrip("0").rstrip(".")) if raw > 0 else None
+    return parse_money(raw)
 
 
 def _printed_date(raw: Any) -> date | None:
@@ -128,7 +129,7 @@ def resolve_receipt(ctx: Ctx, payload: dict[str, Any], text: str) -> PendingOutc
         return PendingOutcome(True, "add_transactions", commit_transactions(ctx, [draft]))
     if answer == "no":
         return PendingOutcome(True, "cancel", "Oke, struknya nggak jadi dicatat.")
-    amount = parse_amount(_AMOUNT_PREFIX_RE.sub("", text))
+    amount = parse_money(_AMOUNT_PREFIX_RE.sub("", text))
     if amount is not None:
         draft.amount = amount
         return PendingOutcome(True, PENDING_KIND, propose_receipt(ctx, draft))
@@ -165,6 +166,9 @@ def respond_receipt(
         return "receipt_failed", REPLY_FAILED
     if report.get("is_receipt") is not True:
         return "receipt_failed", REPLY_NOT_RECEIPT
+    code = re.sub(r"[^A-Za-z]", "", str(report.get("currency") or "")).upper()[:5]
+    if code not in RUPIAH:  # jangan mencatat angka dolar/ringgit sebagai rupiah
+        return "receipt_failed", REPLY_FOREIGN.format(code=code)
     draft = draft_from_report(report, caption, today_wib(now))
     if draft is None:
         return "receipt_failed", REPLY_NO_TOTAL
