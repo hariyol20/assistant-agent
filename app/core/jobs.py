@@ -5,7 +5,7 @@ Dua tahap per tick:
    outbound_queue dengan dedup_key unik (INSERT ... ON CONFLICT DO NOTHING). Satu kejadian =
    satu baris, jadi tick ganda, jitter 15 menit, atau tick yang terlewat tidak membuat kiriman
    ganda; yang terlewat dikerjakan di tick berikutnya. Perpanjangan seri tugas berulang juga di sini.
-2. DISPATCH: kirim baris `pending` yang due_at <= sekarang (pengingat tugas: boleh sampai
+2. DISPATCH: kirim baris `pending` yang due_at <= sekarang (pengingat dan ringkasan, EARLY_KINDS: boleh sampai
    REMINDER_EARLY lebih awal, agar tiba SEBELUM waktunya, bukan di tick sesudahnya). Tiap baris diklaim dulu
    (pending -> sending, UPDATE bersyarat) dan di-commit per kiriman, jadi dua tick yang
    tumpang tindih tidak mengirim pesan yang sama. Kirim gagal -> kembali pending (dicoba tick
@@ -13,8 +13,8 @@ Dua tahap per tick:
 
 Jam tenang (settings.quiet_hours, 22:00-03:00) sampai jam ringkasan pagi (settings.summary_time,
 05:00): pesan proaktif ditahan lalu digabung ke ringkasan pagi; tugas prioritas tinggi (❗) boleh
-menembus. Catatan: cron Vercel `*/15 5-21` (Asia/Jakarta) memang tidak memanggil tick antara
-21.45 dan 05.00, jadi semua yang jatuh tempo malam hari otomatis ikut ringkasan 05.00.
+menembus. Catatan: cron Vercel `*/15 4-21` (Asia/Jakarta) tidak memanggil tick antara 21.45 dan
+04.00, jadi semua yang jatuh tempo malam hari otomatis ikut ringkasan pagi (dikirim di tick ~04.58).
 
 Semua angka dari kode + DB. LLM hanya dipakai modul lowongan (Sprint 5, app/jobs/collect.py) untuk
 mengekstrak email alert dan memberi skor, SETELAH pesan proaktif dikirim; digest 08.00 = producer biasa.
@@ -95,6 +95,8 @@ CLOSED_REPORT_DAYS = 7  # laporan siklus yang baru ditutup: hanya bila ditutup <
 SERIES_MIN_OPEN = {"daily": 7, "weekly": 4, "monthly": 3}
 SERIES_MAX_NEW = 40  # pengaman per seri per tick
 MERGEABLE = {"reminder", "bill", "income_check"}  # ikut ringkasan pagi bila jatuh tempo bersamaan
+# Boleh dikirim sampai REMINDER_EARLY lebih awal, karena tick Hobby tidak jatuh tepat di jamnya.
+EARLY_KINDS = ("reminder", "night", "morning", "bill", "income_check", "cycle_report")
 _DAY_FULL = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"]
 PLACEHOLDER = "(disusun saat dikirim)"
 
@@ -140,13 +142,15 @@ def _in_window(t: time, start: time, end: time) -> bool:
 
 
 def holding(s: Session, now: datetime) -> bool:
-    """Jam tenang s.d. jam ringkasan pagi: pesan proaktif biasa ditahan (digabung ke ringkasan)."""
+    """Jam tenang s.d. jam ringkasan pagi: pesan proaktif biasa ditahan (digabung ke ringkasan). Jendela
+    berakhir REMINDER_EARLY sebelum jam ringkasan, supaya tick 04.58 mengirim ringkasan SEBELUM 05.00."""
     q_start, _ = quiet_hours(s)
-    return _in_window(wib(now).time(), q_start, summary_time(s))
+    end = (datetime.combine(date(2000, 1, 2), summary_time(s)) - REMINDER_EARLY).time()
+    return _in_window(wib(now).time(), q_start, end)
 
 
 def daytime(s: Session, now: datetime) -> bool:
-    """Antara jam ringkasan pagi dan awal jam tenang (05.00-22.00)."""
+    """Di luar jam tahan (04.45-22.00)."""
     return not holding(s, now)
 
 
@@ -671,7 +675,7 @@ def dispatch(s: Session, now: datetime, outbox: Outbox) -> int:
     s.execute(update(Q).where(Q.status == "pending", Q.expires_at.is_not(None), Q.expires_at <= now)
               .values(status="expired"))
     s.commit()
-    ripe = (Q.due_at <= now) | (Q.kind.in_(("reminder", "night")) & (Q.due_at <= now + REMINDER_EARLY))
+    ripe = (Q.due_at <= now) | (Q.kind.in_(EARLY_KINDS) & (Q.due_at <= now + REMINDER_EARLY))
     items = list(s.scalars(select(Q).where(Q.status == "pending", ripe).order_by(Q.due_at, Q.id)))
     if holding(s, now):
         items = [i for i in items if i.important]  # sisanya ditahan untuk ringkasan pagi

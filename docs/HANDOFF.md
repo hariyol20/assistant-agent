@@ -687,6 +687,9 @@ karakter deskripsi yang dilihat. Perbaikan di `app/jobs/score.py`:
   (`remind_before_min` >= 25), tugas sudah dicatat sebelum `jam - 25 menit` (tugas dadakan cukup satu pengingat), jamnya bukan di
   jam tanpa tick (malam), tugas belum lewat jamnya. Tugas dipindah/selesai/dihapus = kedaluwarsa (kunci memuat due_at).
 - Tes: `tests/test_night_review.py`; `test_pengingat_tugas_sekali` di `test_sprint4.py` diubah (kini ada pengingat kedua).
+- 10 Des: ringkasan pagi selalu tiba 05.13 (tick pertama). Cron diubah `*/15 5-21` -> `*/15 4-21` (+4 tick/hari, perkiraan
+  +3 CU-jam Neon/bulan), jendela tahan berakhir 04.45, dan `EARLY_KINDS` (termasuk `morning`, tagihan, cek gaji, laporan siklus)
+  boleh dikirim 15 menit lebih awal, jadi ringkasan tiba ~04.58. Menggantikan angka `5-21` dan "05.00-05.15" di bagian 5.
 
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits

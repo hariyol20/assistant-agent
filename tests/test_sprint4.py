@@ -114,7 +114,7 @@ def test_ringkasan_pagi_sekali_sehari(session_factory, talk, box):
     add_task(session_factory, "Meeting tim", date(2026, 12, 18), time(9, 0))
     add_task(session_factory, "Laundry", date(2026, 12, 18))
     add_task(session_factory, "Lusa", date(2026, 12, 20))
-    assert tick(session_factory, w(18, 4, 45), box) == []  # belum jam 05.00 (tick eksternal)
+    assert tick(session_factory, w(18, 4, 43), box) == []  # lebih dari 15 menit sebelum jam ringkasan
     [msg] = tick(session_factory, w(18, 5, 7), box)
     assert "☀️ Pagi! Jumat, 18 Des" in msg
     assert "Hari ini 2 tugas" in msg and "09.00 Meeting tim" in msg and "Laundry" in msg
@@ -129,6 +129,20 @@ def test_ringkasan_pagi_sekali_sehari(session_factory, talk, box):
         assert row.status == "sent" and row.body == msg
         assert s.scalar(select(func.count()).select_from(MessageLog).where(
             MessageLog.intent == "proactive:morning")) == 1
+
+
+def test_ringkasan_pagi_tiba_sebelum_jam_05(session_factory, talk, box):
+    """Tick Hobby datang di :13/:28/:43/:58: yang 04.58 harus sudah mengirim, bukan menunggu 05.13."""
+    start_cycle(talk, w(17, 10))
+    add_task(session_factory, "Subuh", date(2026, 12, 18), time(6, 0))
+    for minute in (13, 28, 43):
+        assert tick(session_factory, w(18, 4, minute), box) == []
+    [msg] = tick(session_factory, w(18, 4, 58), box)
+    assert msg.startswith("☀️ Pagi! Jumat, 18 Des") and "06.00 Subuh" in msg
+    assert "Tagihan 3 hari ke depan" in msg
+    assert tick(session_factory, w(18, 5, 13), box) != [msg]  # tidak dikirim dua kali
+    with session_factory() as s:
+        assert s.scalar(select(func.count()).select_from(OutboundQueue).where(OutboundQueue.kind == "morning")) == 1
 
 
 def test_ringkasan_pagi_tetap_dikirim_bila_tick_pagi_terlewat(session_factory, box):
