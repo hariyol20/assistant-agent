@@ -9,6 +9,7 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from html import escape
+from pathlib import Path
 from urllib.parse import parse_qsl, quote, urlsplit
 
 import httpx
@@ -36,7 +37,7 @@ SECURITY_HEADERS = {
     "Referrer-Policy": "same-origin",
     "X-Content-Type-Options": "nosniff",
     "Content-Security-Policy": (
-        "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'; "
+        "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self' data:; form-action 'self'; "
         "base-uri 'none'; frame-ancestors 'none'"
     ),
 }
@@ -45,6 +46,7 @@ FactoryProvider = Callable[[], SessionFactory]
 # Respons fungsi Vercel dibatasi sekitar 4,5 MB; berkas lebih besar tetap bisa diminta lewat bot.
 MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024
 _telegram_client = httpx.Client(timeout=20.0)
+FONT_DIR = Path(__file__).parent / "static" / "fonts"
 
 
 def make_adapter(settings: Settings) -> TelegramAdapter:
@@ -360,6 +362,15 @@ def set_theme(mode: str, request: Request) -> Response:
         response.set_cookie(THEME_COOKIE, theme, max_age=365 * 24 * 3600, path="/dashboard",
                             secure=True, httponly=True, samesite="lax")
     return response
+
+
+@router.get("/font/{name}")
+def font_file(name: str) -> Response:
+    """Font dashboard. Tanpa login (halaman masuk juga memakainya); hanya nama di daftar putih."""
+    if name not in layout.FONT_FILES:
+        raise HTTPException(status_code=404)
+    return Response((FONT_DIR / name).read_bytes(), media_type="font/woff2", headers={
+        "Cache-Control": "public, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff"})
 
 
 # --- masuk --------------------------------------------------------------------------

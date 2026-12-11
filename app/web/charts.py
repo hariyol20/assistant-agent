@@ -11,7 +11,7 @@ from html import escape
 from app.finance.fmt import rp
 
 WIDTH = 360  # viewBox mobile-first; diperbesar mengikuti lebar kartu
-_LEFT, _RIGHT, _TOP, _BOTTOM = 40, 8, 14, 20
+_LEFT, _RIGHT, _TOP, _BOTTOM = 46, 8, 16, 21  # ruang untuk huruf sumbu yang lebih besar di HP
 
 
 def compact(value: float) -> str:
@@ -211,6 +211,8 @@ def stacked_columns(columns: list[tuple[str, list[int]]], series: list[tuple[str
     out, base, plot = _frame(180, top, label, linked=bool(hrefs))
     slot = (WIDTH - _LEFT - _RIGHT) / len(columns)
     width = min(34.0, slot * 0.6)
+    # Label panjang (mis. "16 Nov") di kolom rapat: tampilkan selang-seling, kolom terbaru selalu berlabel.
+    every = 2 if len(columns) > 6 and any(len(tick) > 3 for tick, _ in columns) else 1
     for i, (tick, values) in enumerate(columns):
         x = _LEFT + slot * i + (slot - width) / 2
         y = base
@@ -227,8 +229,9 @@ def stacked_columns(columns: list[tuple[str, list[int]]], series: list[tuple[str
             y -= height
         if hrefs and hrefs[i]:
             out[start:] = [_tap(hrefs[i], _LEFT + slot * i, slot, base, plot, "".join(out[start:]), tick)]
-        out.append(f'<text class="tick" x="{x + width / 2:.1f}" y="{base + 13:.1f}" text-anchor="middle">'
-                   f"{escape(tick)}</text>")
+        if (len(columns) - 1 - i) % every == 0:
+            out.append(f'<text class="tick" x="{x + width / 2:.1f}" y="{base + 13:.1f}" text-anchor="middle">'
+                       f"{escape(tick)}</text>")
     out.append("</svg>")
     legend = "".join(f'<span><i class="key {cls}"></i>{escape(name)}</span>' for name, cls in series)
     return f'<div class="legend wrap">{legend}</div>' + "".join(out)

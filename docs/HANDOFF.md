@@ -651,8 +651,10 @@ angka KPI besar, stiker miring, kotak cari + pil segmen, ikon SVG inline. Mode g
 - Halaman baru `/dashboard/analitik?hari=` (`app/web/modules/analytics.py`): KPI (tepat waktu, tugas aktif, lowongan
   skor 70+, tagihan) + grafik mingguan to-do + corong lowongan; memakai kembali `task_data`, `job_data`, `bill_lines`.
   Tidak masuk menu (tetap 5 tab); dibuka dari tombol di Beranda.
-- Font: sistem perangkat (`ui-rounded`/Segoe UI) karena CSP melarang CDN; Fredoka/Noto Sans pada referensi TIDAK
-  dimuat. Bila ingin persis, font perlu disajikan sendiri (`font-src 'self'`), keputusan pengguna.
+- Font (11 Des, disetujui pengguna): Fredoka (judul, angka) dan Noto Sans (isi), subset latin dari Google Fonts,
+  disimpan di `app/web/static/fonts/` (OFL) dan disajikan `/dashboard/font/<nama>` tanpa login dengan cache 1 tahun;
+  CSP ditambah `font-src 'self'`. Nama berkas berversi (-v1): ganti nama bila isinya berubah.
+- Skala huruf (11 Des): isi 16px, sekunder 14px, terkecil 13px (rem); huruf sumbu grafik diperbesar di HP.
 - Daftar transaksi: ikon jenis (pemasukan/pengeluaran) dan nominal pengeluaran berawalan "-".
 - Interaktivitas referensi (filter/tab via JS) diganti tautan/form GET yang sudah ada (halaman cari).
 

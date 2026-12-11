@@ -42,3 +42,18 @@ def test_tema_terang_dan_gelap_punya_variabel_sama():
 
     # semua warna yang dipakai gelap juga ada di terang (dan sebaliknya), supaya tak ada warna "bocor"
     assert names(layout._LIGHT) == names(layout._DARK)
+
+
+def test_tidak_ada_huruf_kecil():
+    """Kebutuhan pengguna: teks jangan kecil. Lantai 13px (.8125rem) untuk semua teks HTML; huruf di dalam SVG
+    (satuan viewBox) diperiksa terpisah karena ikut menyusut bersama grafiknya."""
+    import re
+
+    css = layout.CSS
+    html_rules = re.sub(r"\.(?:tick|value)\{[^}]*\}", "", css)
+    px = [float(x) for x in re.findall(r"font(?:-size)?:[^;{}]*?(?<![\d.])(\d+(?:\.\d+)?)px", html_rules)]
+    rem = [float(x) for x in re.findall(r"(?:font(?:-size)?|--fs-[a-z]+):[^;{}]*?(\d*\.?\d+)rem", html_rules)]
+    assert all(size >= 13 for size in px), px
+    assert rem and all(size >= 0.8125 for size in rem), rem
+    # grafik di HP: huruf sumbu diperbesar
+    assert "@media (max-width:899px){.tick{font-size:14px}" in css

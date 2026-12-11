@@ -10,7 +10,7 @@ from sqlalchemy import select
 import app.web.routes as routes
 from app.finance.fmt import today_wib
 from app.models import BudgetCycle, Category, CycleBudget, ErrorLog, JobListing, MessageLog, Task, Transaction
-from app.web import auth
+from app.web import auth, layout
 
 from .conftest import post_update, tg_update
 
@@ -58,7 +58,7 @@ def sign_in(web, session_factory) -> None:
 
 def test_semua_rute_data_menolak_tanpa_sesi(web, session_factory):
     seed(session_factory)
-    open_paths = {"/dashboard/login", "/dashboard/masuk/{token}", "/dashboard/tema/{mode}"}
+    open_paths = {"/dashboard/login", "/dashboard/masuk/{token}", "/dashboard/tema/{mode}", "/dashboard/font/{name}"}
     checked = 0
     for route in routes.router.routes:
         if route.path in open_paths:
@@ -300,3 +300,21 @@ def test_beranda_memakai_panel_pastel_dan_tautan_analitik(web, session_factory):
     # dua tema selalu ada di CSS: terang bawaan, gelap lewat perangkat atau pilihan pengguna
     assert "prefers-color-scheme:dark" in page and ":root[data-theme=dark]" in page
     assert "https://" not in page.split("<style>")[1].split("</style>")[0]  # tanpa font/CDN luar
+
+
+# --- font sendiri (tanpa CDN) -------------------------------------------------------
+
+def test_font_disajikan_server_sendiri_tanpa_login(web):
+    page = web.get("/dashboard/login")
+    assert "font-src 'self'" in page.headers["content-security-policy"]
+    for name in layout.FONT_FILES:
+        assert f"/dashboard/font/{name}" in page.text
+        font = web.get(f"/dashboard/font/{name}")
+        assert font.status_code == 200 and font.content[:4] == b"wOF2"
+        assert font.headers["content-type"] == "font/woff2" and "immutable" in font.headers["cache-control"]
+    assert "fonts.googleapis" not in page.text and "gstatic" not in page.text
+
+
+@pytest.mark.parametrize("name", ["tidak-ada.woff2", "LICENSE.txt", "..%2Froutes.py", "%2E%2E%2Flayout.py"])
+def test_font_hanya_nama_terdaftar(web, name):
+    assert web.get(f"/dashboard/font/{name}").status_code == 404
