@@ -13,7 +13,7 @@ from app.finance.fmt import WIB, tgl, today_wib
 from app.finance.service import UNDO_HINT, Ctx, log_action
 from app.jobs.filter import Candidate, check
 from app.jobs.profile import Profile, get_profile
-from app.jobs.score import KEEP_MIN, SEND_MIN
+from app.jobs.score import DIGEST_MIN, KEEP_MIN, SEND_MIN
 from app.jobs.sources import NewListing
 from app.jobs.urls import clean_url, dedup_key, normalize_url
 from app.models import ActionLog, JobListing, JobProfile
@@ -117,22 +117,41 @@ def _candidates(s: Session, today: date, lo: int, hi: int | None, limit: int) ->
 
 
 def build_digest(s: Session, now: datetime) -> str | None:
-    """J-07: top 5 skor >= 70 yang belum pernah dikirim. Menandai digest_date/digest_no.
-    None bila tidak ada yang cocok (PRD: digest hanya bila ada)."""
+    """J-07: top 5 skor >= DIGEST_MIN (60) yang belum pernah dikirim. Menandai digest_date/digest_no.
+    None bila tidak ada yang cocok (pesan "belum ada" disusun terpisah oleh no_match_text)."""
     today = today_wib(now)
-    picks = _candidates(s, today, SEND_MIN, None, DIGEST_SIZE)
+    picks = _candidates(s, today, DIGEST_MIN, None, DIGEST_SIZE)
     if not picks:
         return None
     for i, j in enumerate(picks, 1):
         j.digest_date, j.digest_no = today, i
     s.flush()
-    more = len(_candidates(s, today, KEEP_MIN, SEND_MIN, 100))
+    more = len(_candidates(s, today, KEEP_MIN, SEND_MIN, 100))  # sisa 50-69 yang belum dikirim
     lines = [f"💼 Lowongan cocok buat kamu ({len(picks)})", ""]
     lines += [listing_block(j, str(j.digest_no)) + "\n" for j in picks]
     lines.append('Balas "simpan 2", "lamar 1", atau "abaikan 3". Draf surat: "cover letter 1", saran CV: "saran cv 1".')
     if more:
         lines.append(f'Ada {more} lagi dengan skor 50-69: ketik "lowongan lain".')
     return "\n".join(lines)
+
+
+def no_match_text(s: Session, now: datetime) -> str:
+    """Pengganti digest saat tidak ada lowongan cocok: supaya diam berarti "memang belum ada", bukan "bot rusak"."""
+    since = now - timedelta(hours=24)
+    scored, best = s.execute(
+        select(func.count(), func.max(JobListing.match_score)).where(
+            JobListing.stage == "scored", JobListing.found_at >= since)
+    ).one()
+    filtered = s.scalar(select(func.count()).select_from(JobListing).where(
+        JobListing.stage == "filtered", JobListing.found_at >= since)) or 0
+    if scored:
+        detail = f"{scored} lowongan dinilai, skor tertinggi {best} (batas kirim {DIGEST_MIN})"
+    else:
+        detail = "belum ada lowongan baru yang lolos saringan"
+    if filtered:
+        detail += f"; {filtered} lain disaring (bukan peran data, terlalu senior, dll.)"
+    return (f"💼 Belum ada lowongan baru yang cocok. 24 jam terakhir: {detail}.\n"
+            'Kalau siang nanti ada yang masuk, tetap saya kabari. Cek sumber: "cek lowongan".')
 
 
 def latest_digest_date(s: Session) -> date | None:
@@ -142,7 +161,7 @@ def latest_digest_date(s: Session) -> date | None:
 def digest_view(s: Session, now: datetime) -> str:
     d = latest_digest_date(s)
     today = today_wib(now)
-    waiting = len(_candidates(s, today, SEND_MIN, None, 100))
+    waiting = len(_candidates(s, today, DIGEST_MIN, None, 100))
     if d is None:
         msg = "Belum ada digest lowongan."
         if waiting:

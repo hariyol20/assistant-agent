@@ -693,6 +693,17 @@ karakter deskripsi yang dilihat. Perbaikan di `app/jobs/score.py`:
   +3 CU-jam Neon/bulan), jendela tahan berakhir 04.45, dan `EARLY_KINDS` (termasuk `morning`, tagihan, cek gaji, laporan siklus)
   boleh dikirim 15 menit lebih awal, jadi ringkasan tiba ~04.58. Menggantikan angka `5-21` dan "05.00-05.15" di bagian 5.
 
+## 11r. Digest lowongan: batas 60 dan pesan "belum ada" (15 Des 2026; tanpa migrasi)
+- Temuan: digest berhenti sejak 11 Des karena skor diperketat (5c724ed, 10 Des): lowongan baru tertinggi 68, tidak ada yang 70+.
+  Pengambilan dan penilaian tetap jalan (bukan bug).
+- `score.DIGEST_MIN = 60` dipakai `build_digest` dan hitungan "menunggu" di `digest_view`. `SEND_MIN = 70` tetap dasar angka dashboard
+  ("Skor 70+", corong, "Cocok menunggu") dan batas atas "lowongan lain" (50-69 yang BELUM dikirim; yang sudah masuk digest hilang dari daftar itu).
+  Jadi dashboard "70+" bisa lebih sedikit dari isi digest; sengaja, label dashboard tidak diubah.
+- Hari tanpa lowongan cocok (Senin-Sabtu, sejak 08.00): satu pesan "Belum ada lowongan baru yang cocok. 24 jam terakhir: N dinilai,
+  skor tertinggi X (batas kirim 60); M disaring" (`service.no_match_text`, kind `job_digest_none`, kunci `job_digest_none:<tgl>`,
+  terpisah dari `job_digest:<tgl>` sehingga digest siang tetap bisa menyusul). Hanya bila `job_runs` tidak kosong (pengambilan pernah jalan).
+- Tes: `tests/test_sprint5.py` (batas 60, pesan sekali sehari, tidak menghalangi digest siang, tidak di hari Minggu).
+
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
 - Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python

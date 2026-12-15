@@ -45,7 +45,7 @@ from app.finance.service import (
     spending_by_category,
 )
 from app.messaging.base import MessagingAdapter
-from app.models import ErrorLog, MessageLog, OutboundQueue, Task, Transaction
+from app.models import ErrorLog, JobRun, MessageLog, OutboundQueue, Task, Transaction
 from app.tasks.attachments import attachments_for, bot_details
 from app.tasks.service import SERIES_COUNT, _list_week, _tasks_between, block, due_time, hhmm, to_due_at
 from app.when import next_occurrence
@@ -571,10 +571,11 @@ def morning_text(s: Session, now: datetime, merged: list[OutboundQueue]) -> str:
 
 
 def queue_job_digest(s: Session, now: datetime) -> None:
-    """J-07: Senin-Sabtu sejak 08.00, sekali sehari, hanya bila ada lowongan skor >= 70 yang belum dikirim.
+    """J-07: Senin-Sabtu sejak 08.00, sekali sehari, bila ada lowongan skor >= 60 (DIGEST_MIN) yang belum dikirim.
     Bila jam 08.00 belum ada, dicek lagi tiap tick s.d. jam tenang (lowongan yang baru dinilai siang hari
-    tetap dikirim hari itu). Lowongan yang masuk digest ditandai (digest_date/digest_no) saat antre."""
-    from app.jobs.service import build_digest
+    tetap dikirim hari itu). Lowongan yang masuk digest ditandai (digest_date/digest_no) saat antre.
+    Hari tanpa lowongan cocok: SATU pesan "belum ada" (kunci terpisah, jadi digest siang tetap bisa menyusul)."""
+    from app.jobs.service import build_digest, no_match_text
 
     local, today = wib(now), today_wib(now)
     if today.weekday() == 6 or local.time() < JOB_DIGEST_AT or not daytime(s, now):
@@ -585,6 +586,11 @@ def queue_job_digest(s: Session, now: datetime) -> None:
     body = build_digest(s, now)
     if body is not None:
         enqueue(s, "job_digest", key, body, now)
+        return
+    none_key = f"job_digest_none:{today.isoformat()}"
+    # Hanya bila pengambilan lowongan pernah jalan: tanpa itu "belum ada yang cocok" menyesatkan.
+    if not queued(s, none_key) and s.scalar(select(func.count()).select_from(JobRun)):
+        enqueue(s, "job_digest_none", none_key, no_match_text(s, now), now, expires_at=at_wib(today, quiet_hours(s)[0]))
 
 
 JOBS: list[DueJob] = [

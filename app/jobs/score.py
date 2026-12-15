@@ -18,8 +18,9 @@ from app.jobs.profile import SKILL_PATTERNS, VISUAL_SKILLS, Profile
 from app.llm.base import LLMProvider, ToolSpec
 
 COMPONENTS = {"role": 30, "skill": 30, "level": 20, "location": 15, "other": 5}
-SEND_MIN = 70  # >= 70 masuk digest
-KEEP_MIN = 50  # 50-69 hanya tampil bila diminta ("lowongan lain")
+SEND_MIN = 70  # skor "kuat": dasar angka dashboard (70+)
+DIGEST_MIN = 60  # >= 60 masuk digest (diturunkan dari 70 pada 15 Des: setelah skor diperketat, 70+ hampir tidak ada)
+KEEP_MIN = 50  # 50-69 yang belum dikirim hanya tampil bila diminta ("lowongan lain")
 BATCH = 6
 SNIPPET_FOR_LLM = 450
 

@@ -324,13 +324,56 @@ def test_digest_monday_8am_top5_once(session_factory, box):
 
 
 def test_digest_not_on_sunday_and_only_when_matching(session_factory, box):
-    scored(session_factory, n=2, base=65)  # di bawah 70
+    scored(session_factory, n=2, base=57)  # di bawah batas digest (60)
     assert not [m for m in tick(session_factory, w(7, 8), box) if m.startswith("💼")]
     scored(session_factory, n=1, base=95, tag="B")
     # Hari Minggu: tidak ada digest.
     assert not [m for m in tick(session_factory, w(6, 9), box) if m.startswith("💼")]
     # Senin siang: masih dikirim (belum ada digest hari itu).
     assert [m for m in tick(session_factory, w(7, 13), box) if m.startswith("💼")]
+
+
+def test_digest_batas_60_menyertakan_skor_60_sampai_69(session_factory, box):
+    scored(session_factory, n=3, base=68)  # 68, 65, 62: dulu semuanya tertahan di bawah 70
+    scored(session_factory, n=1, base=59, tag="L")  # 59: tetap di bawah batas
+    [msg] = [m for m in tick(session_factory, w(7, 8), box) if m.startswith("💼")]
+    assert "(3)" in msg and "skor 68" in msg and "skor 62" in msg and "skor 59" not in msg
+    assert 'Ada 1 lagi dengan skor 50-69' in msg
+
+
+def _sources_ran(factory) -> None:
+    with factory() as s:
+        s.add(JobRun(key="gmail:2026120707", found=0, note="jalan"))
+        s.commit()
+
+
+def test_pesan_belum_ada_yang_cocok_sekali_sehari(session_factory, box):
+    _sources_ran(session_factory)
+    scored(session_factory, n=2, base=55)
+    [msg] = [m for m in tick(session_factory, w(7, 8, 8), box) if m.startswith("💼")]
+    assert "Belum ada lowongan baru yang cocok" in msg
+    assert "2 lowongan dinilai, skor tertinggi 55 (batas kirim 60)" in msg
+    # tick berikutnya hari itu: tidak diulang
+    assert not [m for m in tick(session_factory, w(7, 9, 8), box) if m.startswith("💼")]
+    assert not [m for m in tick(session_factory, w(7, 15, 23), box) if m.startswith("💼")]
+    # besoknya (Selasa) dikirim lagi
+    [msg2] = [m for m in tick(session_factory, w(8, 8, 8), box) if m.startswith("💼")]
+    assert "Belum ada lowongan baru yang cocok" in msg2
+
+
+def test_pesan_belum_ada_tidak_menghalangi_digest_siang(session_factory, box):
+    _sources_ran(session_factory)
+    [none_msg] = [m for m in tick(session_factory, w(7, 8, 8), box) if m.startswith("💼")]
+    assert "belum ada lowongan baru yang lolos saringan" in none_msg
+    scored(session_factory, n=1, base=75)  # dinilai siang hari
+    [digest] = [m for m in tick(session_factory, w(7, 13, 8), box) if m.startswith("💼")]
+    assert "Lowongan cocok buat kamu (1)" in digest
+
+
+def test_pesan_belum_ada_tidak_di_hari_minggu_dan_tanpa_pengambilan_sumber(session_factory, box):
+    assert not [m for m in tick(session_factory, w(7, 8, 8), box) if m.startswith("💼")]  # sumber belum pernah jalan
+    _sources_ran(session_factory)
+    assert not [m for m in tick(session_factory, w(6, 9, 8), box) if m.startswith("💼")]  # Minggu
 
 
 # --- chat: status, daftar, profil ----------------------------------------------------------

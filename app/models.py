@@ -275,7 +275,7 @@ class OutboundQueue(Base):
     )
 
     id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
-    # morning | reminder | evening | night | weekly | cycle_report | income_check | bill | job_digest | backup
+    # morning | reminder | evening | night | weekly | cycle_report | income_check | bill | job_digest | job_digest_none | backup
     kind: Mapped[str] = mapped_column(Text, nullable=False)
     body: Mapped[str] = mapped_column(Text, nullable=False)
     dedup_key: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
