@@ -20,13 +20,16 @@ from app.errors import log_error
 from app.finance.fmt import WIB, tgl, today_wib
 from app.finance.parsing import (
     DEFAULT_CATEGORY,
+    MEAL_CATEGORY,
     clean_description,
     find_amounts,
     find_dates,
     guess_category,
+    is_main_meal,
     is_undo,
     looks_like_base_income,
     looks_like_income,
+    match_category_fix,
     normalize,
     parse_amount,
     parse_date,
@@ -415,8 +418,10 @@ def drafts_from_items(s: Session, items: list[Any], message: str, today: date) -
         else:
             cat = resolve_category(s, raw.get("category"))
             guessed = guess_category(desc)
-            # Aturan pengguna (jajan dkk = Lain-lain) menang atas pilihan LLM.
+            # Aturan pengguna (jajan dkk = Lain-lain; sarapan/makan = Makan) menang atas pilihan LLM.
             name = guessed if guessed == DEFAULT_CATEGORY or cat is None else cat.name
+            if is_main_meal(desc, message if len(items) == 1 else ""):
+                name = MEAL_CATEGORY
             name = name or DEFAULT_CATEGORY
             drafts.append(Draft("expense", amount, desc, name, tx_date))
     with_amount = sum(1 for d in drafts if d.amount is not None)
@@ -628,6 +633,7 @@ def respond(
             web_commands.route(ctx, text, settings)
             or note_route(ctx, text)
             or attachment_route(ctx, text)
+            or category_fix_route(ctx, text)
             or job_commands.route(
                 ctx, text, llm, job_sources(settings), job_commands.llm_error_logger(session_factory, settings))
         )
@@ -660,6 +666,19 @@ def respond(
         s.commit()
     intent = "+".join(dict.fromkeys(c.name for c in calls))
     return intent, note + "\n\n".join(r for r in replies if r)
+
+
+def category_fix_route(ctx: Ctx, text: str) -> tuple[str, str] | None:
+    """"Yang bubur ayam itu dimasukkan ke makan": ubah pos catatan yang ADA (tanpa LLM, jadi tidak pernah
+    menjadi pengeluaran baru yang dobel)."""
+    found = match_category_fix(text)
+    if found is None:
+        return None
+    target, word = found
+    if target.rstrip(".)").isdigit():
+        return "edit_transaction", ('Nomor itu dari ringkasan per pos, bukan dari catatan. Sebut nama catatannya, '
+                                    'mis. "yang bubur ayam masuk ke makan".')
+    return "edit_transaction", edit_transaction(ctx, target, Changes(category=resolve_category_name(word)))
 
 
 def job_sources(settings: Settings) -> dict[str, bool]:

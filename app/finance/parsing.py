@@ -318,6 +318,7 @@ CATEGORY_KEYWORDS: dict[str, list[str]] = {
     "Tabungan": ["nabung", "tabung", "tabungan", "reksadana", "investasi"],
 }
 DEFAULT_CATEGORY = "Lain-lain"
+MEAL_CATEGORY = "Makan & Minum"
 _JAJAN_RE = re.compile(r"(?<!\w)jajan(?:an)?(?!\w)")
 
 
@@ -333,6 +334,49 @@ def guess_category(description: str) -> str | None:
             if re.search(rf"(?<!\w){re.escape(w)}(?!\w)", t) and (best is None or len(w) > best[0]):
                 best = (len(w), category)
     return best[1] if best else None
+
+
+_MEAL_RE = re.compile(r"(?<!\w)(sarapan|sahur|makan)(?!\w)", re.I)
+
+
+def is_main_meal(description: str, message: str = "") -> bool:
+    """Sarapan/sahur/makan = Makan & Minum walau LLM memilih lain. Kata jajan/kopi/sabun dst. di deskripsi
+    tetap membuatnya Lain-lain."""
+    d = normalize(description)
+    if _JAJAN_RE.search(d) or any(
+        re.search(rf"(?<!\w){re.escape(w)}(?!\w)", d) for w in CATEGORY_KEYWORDS[DEFAULT_CATEGORY]
+    ):
+        return False
+    return bool(_MEAL_RE.search(d) or _MEAL_RE.search(message or ""))
+
+
+# --- Koreksi kategori: "yang bubur ayam itu dimasukkan ke uang makan" ---------------
+
+_CAT_WORD = r"(?:makan(?:\s*(?:&|dan|\+)?\s*minum(?:an)?)?|lain[\s\-]*lain|lainnya|jajan|kos(?:t|an)?|tabungan)"
+_FIX_VERB = r"(?:di\s*)?(?:masuk(?:kan|in)?|pindah(?:kan|in)?|ganti|ubah|kategori(?:nya)?)"
+_FIX_TO = r"(?:\s*(?:ke\s*dalam|kedalam|ke|jadi|di))?(?:\s+(?:uang|pos|kategori|budget|anggaran|bagian))?"
+_FIX_TAIL = r"(?:\s+(?:ya|aja|saja|dong|deh))?[\s.!]*$"
+_FIX_AFTER_RE = re.compile(  # "yang X itu dimasukkan ke makan"
+    rf"^(?P<target>.*?)\s*(?<!\w){_FIX_VERB}{_FIX_TO}\s*(?P<cat>{_CAT_WORD}){_FIX_TAIL}", re.I)
+_FIX_BEFORE_RE = re.compile(  # "pindahkan yang X ke makan"
+    rf"^(?:tolong\s+)?{_FIX_VERB}\s+(?P<target>(?:yang|yg)\s+.+?)\s+(?:ke\s*dalam|kedalam|ke|jadi)"
+    rf"(?:\s+(?:uang|pos|kategori))?\s*(?P<cat>{_CAT_WORD}){_FIX_TAIL}", re.I)
+_REFERS_RE = re.compile(r"(?<!\w)(yang|yg|itu|tadi)(?!\w)|^\s*\d+[.)]?\s*$", re.I)
+
+
+def match_category_fix(text: str) -> tuple[str, str] | None:
+    """(catatan yang dimaksud, kata kategori) bila pesan memindahkan pengeluaran yang SUDAH ada ke pos lain.
+    Harus ada penunjuk ("yang", "itu", "tadi", atau nomor): "beli nasi 10k masukin ke makan" tetap catatan
+    baru. Target "" = catatan terakhir."""
+    t = " ".join((text or "").split())
+    m = _FIX_BEFORE_RE.match(t) or _FIX_AFTER_RE.match(t)
+    if not m or not _REFERS_RE.search(m.group("target")):
+        return None
+    target = m.group("target")
+    for found in find_amounts(target):
+        target = target.replace(found.text, " ")
+    target = re.sub(r"(?<!\w)(untuk|yang|yg|kalau|kalo|tolong|eh|itu|tadi|beli|bayar|nya)(?!\w)", " ", target, flags=re.I)
+    return " ".join(target.split()).strip(" ,.:;-"), m.group("cat")
 
 
 # --- Pemasukan --------------------------------------------------------------------

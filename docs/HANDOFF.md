@@ -704,6 +704,15 @@ karakter deskripsi yang dilihat. Perbaikan di `app/jobs/score.py`:
   terpisah dari `job_digest:<tgl>` sehingga digest siang tetap bisa menyusul). Hanya bila `job_runs` tidak kosong (pengambilan pernah jalan).
 - Tes: `tests/test_sprint5.py` (batas 60, pesan sekali sehari, tidak menghalangi digest siang, tidak di hari Minggu).
 
+## 11s. Koreksi pos pengeluaran dan sarapan (17 Des 2026; tanpa migrasi, tanpa ubah prompt/tool LLM)
+- Kejadian nyata: "untuk yang beli bubur ayam 10k itu dimasukkan ke uang makan&minum" menjadi pengeluaran BARU (dobel).
+- `finance.parsing.match_category_fix` + `agent.category_fix_route` (sebelum LLM): kalimat pemindahan pos yang menunjuk catatan
+  lama ("yang"/"itu"/"tadi"/nomor) mengubah kategori catatan itu (bisa di-undo). Tanpa penunjuk ("beli nasi 10k masukin ke makan")
+  tetap catatan baru. Kata pos dibatasi: makan(&minum), lain-lain/lainnya, jajan, kos, tabungan. Nomor -> petunjuk menyebut nama.
+- `is_main_meal`: sarapan/sahur/makan masuk Makan & Minum walau LLM memilih lain; kata Lain-lain (jajan, kopi, es, sabun, ...)
+  di deskripsi tetap Lain-lain.
+- Tes: `tests/test_category_fix.py`.
+
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
 - Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python
