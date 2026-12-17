@@ -4,6 +4,7 @@ Tanpa python-multipart: form dibaca manual (urlencoded). POST diperiksa Origin-n
 samping cookie SameSite=Lax). Format token/cookie diperiksa sebelum menyentuh database.
 """
 
+import json
 import re
 import time
 from collections.abc import Callable
@@ -37,7 +38,8 @@ SECURITY_HEADERS = {
     "Referrer-Policy": "same-origin",
     "X-Content-Type-Options": "nosniff",
     "Content-Security-Policy": (
-        "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self' data:; form-action 'self'; "
+        "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self' data:; manifest-src 'self'; "
+        "form-action 'self'; "
         "base-uri 'none'; frame-ancestors 'none'"
     ),
 }
@@ -47,6 +49,7 @@ FactoryProvider = Callable[[], SessionFactory]
 MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024
 _telegram_client = httpx.Client(timeout=20.0)
 FONT_DIR = Path(__file__).parent / "static" / "fonts"
+ICON_DIR = Path(__file__).parent / "static" / "icons"
 
 
 def make_adapter(settings: Settings) -> TelegramAdapter:
@@ -371,6 +374,18 @@ def font_file(name: str) -> Response:
         raise HTTPException(status_code=404)
     return Response((FONT_DIR / name).read_bytes(), media_type="font/woff2", headers={
         "Cache-Control": "public, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff"})
+
+
+@router.get("/app/{name}")
+def app_file(name: str) -> Response:
+    """Manifest dan ikon "pasang sebagai aplikasi". Tanpa login (peramban mengambilnya tanpa cookie);
+    tidak memuat data apa pun, hanya nama di daftar putih."""
+    headers = {"Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff"}
+    if name == "manifest.webmanifest":
+        return Response(json.dumps(layout.APP_MANIFEST), media_type="application/manifest+json", headers=headers)
+    if name not in layout.APP_ICONS:
+        raise HTTPException(status_code=404)
+    return Response((ICON_DIR / name).read_bytes(), media_type="image/png", headers=headers)
 
 
 # --- masuk --------------------------------------------------------------------------

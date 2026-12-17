@@ -385,6 +385,22 @@ _FAVICON = "data:image/svg+xml," + quote(
     '<circle cx="12.500" cy="17" r="1.700" fill="#1e40af"/><circle cx="19.500" cy="17" r="1.700" fill="#1e40af"/></svg>'
 )
 
+# "Pasang sebagai aplikasi" (laptop dan HP): manifest + ikon, disajikan lewat /dashboard/app/<nama> tanpa login.
+APP_NAME = "Asisten"
+APP_ICONS = {"icon-192.png": "192x192", "icon-512.png": "512x512", "apple-touch-icon.png": "180x180"}
+_APP_URL = "/dashboard/app/"
+APP_MANIFEST = {
+    "name": APP_NAME, "short_name": APP_NAME, "start_url": "/dashboard", "scope": "/dashboard",
+    "display": "standalone", "background_color": "#1e40af", "theme_color": "#1e40af", "lang": "id",
+    "icons": [{"src": _APP_URL + name, "sizes": size, "type": "image/png", "purpose": "any maskable"}
+              for name, size in APP_ICONS.items() if name.startswith("icon-")],
+}
+_APP_HEAD = (
+    f'<link rel="manifest" href="{_APP_URL}manifest.webmanifest">'
+    f'<link rel="apple-touch-icon" href="{_APP_URL}apple-touch-icon.png">'
+    f'<meta name="apple-mobile-web-app-title" content="{APP_NAME}">'
+)
+
 # (kunci, label, tautan, ikon)
 NAV: list[tuple[str, str, str, str]] = [
     ("home", "Beranda", "/dashboard", "home"),
@@ -422,7 +438,7 @@ def document(title: str, body: str, theme: str = "auto") -> str:
         '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">'
         '<meta name="robots" content="noindex">'
         f"{_theme_color(theme)}"
-        f'<link rel="icon" href="{_FAVICON}">{preload}'
+        f'<link rel="icon" href="{_FAVICON}">{_APP_HEAD}{preload}'
         f"<title>{escape(title)}</title><style>{_FONT_FACES}{_THEMES}{CSS}</style></head><body>{body}</body></html>"
     )
 

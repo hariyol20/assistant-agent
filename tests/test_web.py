@@ -58,7 +58,7 @@ def sign_in(web, session_factory) -> None:
 
 def test_semua_rute_data_menolak_tanpa_sesi(web, session_factory):
     seed(session_factory)
-    open_paths = {"/dashboard/login", "/dashboard/masuk/{token}", "/dashboard/tema/{mode}", "/dashboard/font/{name}"}
+    open_paths = {"/dashboard/login", "/dashboard/masuk/{token}", "/dashboard/tema/{mode}", "/dashboard/font/{name}", "/dashboard/app/{name}"}
     checked = 0
     for route in routes.router.routes:
         if route.path in open_paths:

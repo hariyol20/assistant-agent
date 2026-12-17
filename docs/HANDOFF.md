@@ -778,6 +778,12 @@ karakter deskripsi yang dilihat. Perbaikan di `app/jobs/score.py`:
   fleksibel". 31 x 50.000 = 1.550.000, lebih 50.000 dari pos Makan 1.500.000 (anggaran pos tidak diubah).
 - Tes: `tests/test_daily_allowance.py`.
 
+## 11bb. Dashboard bisa dipasang sebagai aplikasi (17 Des 2026; tanpa migrasi)
+- Manifest + ikon "Asisten" di `/dashboard/app/<nama>` (tanpa login, daftar putih; `app/web/static/icons`, dirender dari SVG ikon
+  `logo` lewat Edge headless). Head halaman menautkan manifest dan apple-touch-icon; CSP menambah `manifest-src 'self'`.
+- Pasang: Chrome (laptop) menu -> Cast, save, and share -> Install page as app; Android Chrome "Tambahkan ke layar utama"; iPhone
+  Safari Bagikan -> Add to Home Screen. Bukan widget berisi angka, hanya jendela aplikasi. Tes: `tests/test_web_app.py`.
+
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
 - Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python
