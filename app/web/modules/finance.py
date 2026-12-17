@@ -7,7 +7,7 @@ from html import escape
 from sqlalchemy.orm import Session
 
 from app.finance.fmt import rp, rp_round, tgl, today_wib
-from app.finance.report_data import FinanceData, TxRow, finance_data, list_cycles, pick_cycle
+from app.finance.report_data import FinanceData, PosRow, TxRow, finance_data, list_cycles, pick_cycle
 from app.models import BudgetCycle
 from app.web import charts
 from app.web.layout import (
@@ -83,6 +83,54 @@ def _saving_note(d: FinanceData) -> str:
     if d.saving_used:
         note += f" · dipakai nutup Lain-lain {rp(d.saving_used)}"
     return note
+
+
+_POS_LOOK = {  # nama pos -> (ikon, warna panel)
+    "Makan & Minum": ("wallet", "mint"), "Kos & Tempat Tinggal": ("home", "peach"),
+    "Tabungan": ("star", "butter"), "Lain-lain": ("list", "lavender"),
+}
+
+
+def _money_card(d: FinanceData) -> str:
+    """Kartu besar: uang yang masih ada. Tabungan tetap uang sendiri, jadi tidak mengurangi angka ini."""
+    income = d.income_base + d.income_extra
+    out = d.fixed_spent + d.var_spent
+    note = f"Masuk {rp(income)}, terpakai {rp(out)}"
+    note += f" · termasuk tabungan {rp(d.saving_spent)}" if d.saving_spent else " · tabungan belum disisihkan"
+    extras = [("Pemasukan", rp(income)), ("Terpakai", rp(out)), ("Ditabung", rp(d.saving_spent))]
+    free = income - sum(p.budget for p in d.pos)
+    if free > 0:
+        extras.append(("Belum masuk pos", rp(free)))
+    label = "Uang saat ini" if d.is_current else "Sisa uang siklus ini"
+    return hero(label, rp(income - out), note, extras=extras)
+
+
+def _pos_card(d: FinanceData, p: PosRow) -> str:
+    saving = p.kind == "saving"
+    share = 100 * p.spent / p.budget if p.budget else 100 if p.spent else 0
+    if saving:
+        head = hero("Terkumpul", rp(p.spent), f"target {rp(p.budget)}", share=share, flat=True)
+    else:
+        left = p.budget - p.spent
+        note = f"Terpakai {rp(p.spent)} dari {rp(p.budget)}"
+        head = hero("Sisa" if left >= 0 else "Lewat anggaran", rp(abs(left)), note, share=share, over=left < 0, flat=True)
+    rows = [
+        item(escape(t.description), tgl(t.day, False),
+             trail_html=f'<span class="amount{" in" if saving else ""}">{"+" if saving else "-"}{rp(t.amount)}</span>')
+        for t in p.rows
+    ]
+    body = head + (item_list(rows) if rows else empty("Belum ada tabungan." if saving else "Belum ada pemakaian."))
+    if p.count > len(p.rows):
+        body += more(link(TX_PATH, kategori=p.id, dari=d.start, sampai=d.through, jenis="expense"),
+                     f"Lihat semua ({p.count})")
+    symbol, tone = _POS_LOOK.get(p.name, ("wallet", "rose"))
+    return card(p.name, body, symbol, panel_tone=tone, aside=f"{rp(p.budget)}/siklus")
+
+
+def _pos_cards(d: FinanceData) -> str:
+    cards = [_pos_card(d, p) for p in d.pos]
+    # Berpasangan, supaya urutan di HP tetap: makan, kos, tabungan, lain-lain.
+    return "".join(columns(cards[i], cards[i + 1] if i + 1 < len(cards) else "") for i in range(0, len(cards), 2))
 
 
 def _summary(d: FinanceData) -> str:
@@ -232,7 +280,7 @@ def render(view: View) -> str:
         )
     when = f"hari ke-{d.day_no} dari {d.total_days}" if d.is_current else f"selesai, {d.total_days} hari"
     html = (heading(f"Siklus {_short(d.start)} – {_short(d.end)}", when) + searchbar(TX_PATH, "Cari transaksi, kategori, atau catatan…")
-            + _chips(view) + _summary(d))
+            + _chips(view) + _money_card(d) + _pos_cards(d) + _summary(d))
     bills = ""
     if d.bills:
         bills = card("Tagihan", item_list([item(escape(line)) for line in d.bills]), "calendar", panel_tone="peach")

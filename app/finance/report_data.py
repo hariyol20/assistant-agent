@@ -19,6 +19,8 @@ from app.models import BudgetCycle, Category, CycleBudget, Transaction
 HISTORY_CYCLES = 6
 SELECTABLE_CYCLES = 12
 SAVING_NAME = "Tabungan"
+POS_ORDER = ("Makan & Minum", "Kos & Tempat Tinggal", "Tabungan", "Lain-lain")  # urutan kartu (permintaan pengguna)
+POS_ROWS = 5  # pemakaian terbaru yang ditampilkan per kartu; sisanya lewat halaman cari
 
 
 @dataclass
@@ -60,6 +62,19 @@ class TxRow:
 
 
 @dataclass
+class PosRow:
+    """Satu pos uang siklus itu: anggarannya, yang sudah dipakai/ditabung, dan untuk apa saja."""
+
+    id: int
+    name: str
+    kind: str  # variable | fixed | saving
+    budget: int
+    spent: int
+    count: int  # jumlah catatan siklus itu
+    rows: list[TxRow]  # terbaru dulu, maks. POS_ROWS
+
+
+@dataclass
 class TodayFigures:
     flex_allowance: float
     flex_spent_today: int
@@ -97,6 +112,7 @@ class FinanceData:
     bills: list[str] = field(default_factory=list)
     top: list[TxRow] = field(default_factory=list)
     recent: list[TxRow] = field(default_factory=list)
+    pos: list[PosRow] = field(default_factory=list)
 
 
 def list_cycles(s: Session, limit: int = SELECTABLE_CYCLES) -> list[BudgetCycle]:
@@ -258,6 +274,20 @@ def finance_data(s: Session, cycles: list[BudgetCycle], cycle: BudgetCycle, toda
         .order_by(Transaction.amount.desc(), Transaction.id.desc()).limit(5)
     )
     data.recent = tx_rows(base.order_by(Transaction.tx_date.desc(), Transaction.id.desc()).limit(20))
+
+    usage: dict[int, list[TxRow]] = {}
+    for tx, name in s.execute(
+        base.where(Transaction.type == "expense")
+        .order_by(Transaction.tx_date.desc(), Transaction.id.desc())
+    ).all():
+        usage.setdefault(tx.category_id, []).append(
+            TxRow(tx.id, tx.tx_date, tx.type, name or "-", tx.description or "-", int(tx.amount)))
+    order = {name: i for i, name in enumerate(POS_ORDER)}
+    data.pos = [
+        PosRow(i, c.name, c.kind, budget.get(i, 0), spent.get(i, 0), len(usage.get(i, [])), usage.get(i, [])[:POS_ROWS])
+        for i, c in sorted(cats.items(), key=lambda kv: (order.get(kv[1].name, len(order)), kv[1].name))
+        if budget.get(i, 0) or spent.get(i, 0)
+    ]
     return data
 
 

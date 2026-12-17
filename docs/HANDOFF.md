@@ -723,6 +723,13 @@ karakter deskripsi yang dilihat. Perbaikan di `app/jobs/score.py`:
   hari, dan "pagi/sore/malam jam N" memakai bagian harinya.
 - Tes: `tests/test_codes.py`.
 
+## 11u. Kartu uang dan kartu per pos di halaman Keuangan (permintaan pengguna 17 Des 2026; tanpa migrasi)
+- Paling atas: "Uang saat ini" = semua pemasukan siklus - pengeluaran Kos/Makan/Lain-lain (tabungan tetap uang sendiri, disebut di
+  catatan); kotak pemasukan, terpakai, ditabung, "belum masuk pos" (pemasukan - jumlah anggaran pos, bila > 0).
+- Satu kartu per pos (urutan Makan, Kos, Tabungan, Lain-lain): sisa/terkumpul, batang pemakaian, 5 pemakaian terbaru, dan
+  "Lihat semua (N)" ke halaman cari tersaring. Data `report_data.FinanceData.pos`; kartu lama di bawahnya tidak diubah.
+- Tes: `tests/test_web_money.py`.
+
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
 - Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python
