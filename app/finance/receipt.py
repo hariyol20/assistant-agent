@@ -8,6 +8,7 @@ from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from app.codes import code_category, strip_codes
 from app.config import Settings
 from app.db import SessionFactory
 from app.errors import log_error
@@ -91,7 +92,8 @@ def draft_from_report(report: dict[str, Any], caption: str, today: date) -> Draf
     total = parse_total(report.get("total"))
     if total is None:
         return None
-    caption = _clean(caption, 60)
+    coded = code_category(caption)
+    caption = _clean(strip_codes(caption), 60)
     merchant = _clean(report.get("merchant"), 40)
     if merchant.isupper():
         merchant = merchant.title()
@@ -103,7 +105,7 @@ def draft_from_report(report: dict[str, Any], caption: str, today: date) -> Draf
         description = caption
     else:
         description = f"{merchant or 'Struk'} ({summary})" if summary else merchant or "Struk"
-    category = guess_category(caption) if caption else None  # keterangan dari pengguna menang
+    category = coded or (guess_category(caption) if caption else None)  # kode/keterangan dari pengguna menang
     if category is None:
         reported = report.get("category")
         category = reported if reported in CATEGORIES else DEFAULT_CATEGORY

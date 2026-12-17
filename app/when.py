@@ -82,6 +82,7 @@ _TIME_RE = re.compile(
     r")(?!\w|[.,:]\d)",
     re.IGNORECASE,
 )
+_PERIOD_BEFORE_RE = re.compile(r"(?<!\w)(?P<p>" + PERIODS + r")\s+$", re.IGNORECASE)  # "pagi jam 5"
 _PERIOD_AFTER_DATE_RE = re.compile(r"\s+(?P<p>" + PERIODS + r")(?![\w])", re.IGNORECASE)
 
 _RECUR_RE = re.compile(
@@ -251,7 +252,8 @@ def find_times(text: str, dates: list[DateTok] | None = None) -> list[TimeTok]:
             h, minute = int(g["h"]), int(g["m"] or 0)
             if g["half"]:
                 h, minute = (h - 1) % 24 or 12, 30
-            hm = _hour(h, g["p"], with_jam=True)
+            before = _PERIOD_BEFORE_RE.search(text[: m.start()])
+            hm = _hour(h, g["p"] or (before.group("p") if before else None), with_jam=True)
         else:
             h, minute = int(g["h2"]), int(g["m2"])
             hm = _hour(h, g["p2"], with_jam=False)
@@ -265,7 +267,20 @@ def find_times(text: str, dates: list[DateTok] | None = None) -> list[TimeTok]:
             continue
         pm = _PERIOD_AFTER_DATE_RE.match(text, d.end)
         if pm and not any(s < pm.end() and pm.start() < e for s, e in taken):
-            out.append(TimeTok(pm.start(), pm.end(), PERIOD_DEFAULT[pm.group("p").lower()]))
+            # "besok pagi jam 05.00": jam yang disebut menang atas jam bawaan "pagi" (dan "pagi" ikut terbaca).
+            clock = next((i for i, t in enumerate(out)
+                          if t.start >= pm.end() and not text[pm.end(): t.start].strip()), None)
+            if clock is None:
+                out.append(TimeTok(pm.start(), pm.end(), PERIOD_DEFAULT[pm.group("p").lower()]))
+            else:
+                t = out[clock]
+                value, shift = t.value, t.day_shift
+                again = _TIME_RE.match(text, t.start)
+                if again and again.group("h2") is not None and again.group("p2") is None:  # "sore 4.00"
+                    hm = _hour(int(again.group("h2")), pm.group("p"), with_jam=False)
+                    if hm:
+                        value, shift = time(hm[0], value.minute), hm[1]
+                out[clock] = TimeTok(pm.start(), t.end, value, shift)
     for m in _DATE_RE.finditer(text):
         if m.group("pp"):
             out.append(TimeTok(m.start(), m.end(), PERIOD_DEFAULT[m.group("pp").lower()]))

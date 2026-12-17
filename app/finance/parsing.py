@@ -364,6 +364,11 @@ _FIX_BEFORE_RE = re.compile(  # "pindahkan yang X ke makan"
 _REFERS_RE = re.compile(r"(?<!\w)(yang|yg|itu|tadi)(?!\w)|^\s*\d+[.)]?\s*$", re.I)
 
 
+def strip_fix_verb(text: str) -> str:
+    """Buang "... dimasukkan ke" di ujung kalimat koreksi, sisakan yang dimaksud."""
+    return re.sub(rf"\s*(?<!\w){_FIX_VERB}{_FIX_TO}\s*$", "", text, flags=re.I)
+
+
 def match_category_fix(text: str) -> tuple[str, str] | None:
     """(catatan yang dimaksud, kata kategori) bila pesan memindahkan pengeluaran yang SUDAH ada ke pos lain.
     Harus ada penunjuk ("yang", "itu", "tadi", atau nomor): "beli nasi 10k masukin ke makan" tetap catatan

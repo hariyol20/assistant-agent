@@ -713,6 +713,16 @@ karakter deskripsi yang dilihat. Perbaikan di `app/jobs/score.py`:
   di deskripsi tetap Lain-lain.
 - Tes: `tests/test_category_fix.py`.
 
+## 11t. Kode unik pencatatan (permintaan pengguna 17 Des 2026; tanpa migrasi, tanpa ubah prompt/tool LLM)
+- `@TODO` (tugas), `@KOSAN`, `@MKNMM` (Makan & Minum), `@TBG` (Tabungan), `@LAIN`. Opsional; tanpa kode perilaku lama.
+  Perintah "kode unik" menampilkan daftar; kode salah ketik (mis. @MAKAN) tidak mencatat apa pun dan menampilkan daftar.
+- `app/codes.py` + `agent.code_route` (sebelum LLM, LLM tidak dipanggil): kode berlaku untuk teks di depannya, jadi satu pesan
+  boleh campuran; `@TODO` menang walau ada nominal; "yang X @MKNMM" = pindah pos (bukan catatan baru); tanpa nominal = ditanya;
+  pemasukan (gaji/kiriman) tetap lewat jalur biasa. Keterangan foto struk berkode menentukan kategorinya.
+- Sampingan (bug lama di `app/when.py`): "besok pagi jam 05.00" terbaca 08.00; jam yang disebut kini menang atas jam bawaan bagian
+  hari, dan "pagi/sore/malam jam N" memakai bagian harinya.
+- Tes: `tests/test_codes.py`.
+
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
 - Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python

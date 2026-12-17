@@ -15,6 +15,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.codes import CODE_CATEGORIES, CODE_HELP, TODO, asks_codes, split_coded, strip_codes, unknown_code
 from app.config import Settings
 from app.errors import log_error
 from app.finance.fmt import WIB, tgl, today_wib
@@ -34,6 +35,7 @@ from app.finance.parsing import (
     parse_amount,
     parse_date,
     parse_items,
+    strip_fix_verb,
     yes_no,
 )
 from app.finance.seed import DEFAULT_CATEGORIES
@@ -92,6 +94,7 @@ HELP = (
     '• ubah tugas: "meeting udah selesai", "pindahin meeting ke Jumat jam 2", "hapus tugas meeting"\n'
     '• catat uang: "makan siang 25rb, kopi 18k, parkir 2000"\n'
     '• koreksi: "yang kopi tadi salah, harusnya 15rb" atau "undo"\n'
+    '• kode unik (opsional): akhiri dengan @TODO, @KOSAN, @MKNMM, @TBG, atau @LAIN; ketik "kode unik"\n'
     '• cek: "sisa jatah harian berapa?", "bulan ini paling banyak habis buat apa?"\n'
     '• anggaran/siklus: "anggaran lain-lain jadi 700rb", "gaji masuk 5.729.000"\n'
     '• tagihan kos: "bayar kos 1.550.000" (otomatis lunas), "kos udah dibayar belum?"\n'
@@ -633,9 +636,10 @@ def respond(
             web_commands.route(ctx, text, settings)
             or note_route(ctx, text)
             or attachment_route(ctx, text)
-            or category_fix_route(ctx, text)
+            or code_route(ctx, text)
+            or category_fix_route(ctx, strip_codes(text))
             or job_commands.route(
-                ctx, text, llm, job_sources(settings), job_commands.llm_error_logger(session_factory, settings))
+                ctx, strip_codes(text), llm, job_sources(settings), job_commands.llm_error_logger(session_factory, settings))
         )
         s.commit()  # simpan pembatalan pertanyaan tertunda (jika ada) + perintah lowongan
     if routed is not None:
@@ -644,6 +648,7 @@ def respond(
     if not outcome.dropped and yes_no(text) is not None:
         return "chat", NOTHING_PENDING
     note = "(Pertanyaan sebelumnya kuanggap batal.)\n" if outcome.dropped else ""
+    text = strip_codes(text) or text  # pemasukan berkode: LLM tidak perlu melihat kodenya
 
     calls: list[ToolCall] = []
     llm_text: str | None = None
@@ -679,6 +684,57 @@ def category_fix_route(ctx: Ctx, text: str) -> tuple[str, str] | None:
         return "edit_transaction", ('Nomor itu dari ringkasan per pos, bukan dari catatan. Sebut nama catatannya, '
                                     'mis. "yang bubur ayam masuk ke makan".')
     return "edit_transaction", edit_transaction(ctx, target, Changes(category=resolve_category_name(word)))
+
+
+def code_route(ctx: Ctx, text: str) -> tuple[str, str] | None:
+    """Perintah berkode unik (@TODO, @KOSAN, ...) diproses KODE, tanpa LLM: kode yang menentukan tujuannya.
+    None = tidak berkode, atau pemasukan (biar jalur biasa yang menanganinya)."""
+    if asks_codes(text):
+        return "chat", CODE_HELP
+    wrong = unknown_code(text)
+    if wrong:
+        return "chat", f"Kode @{wrong} nggak ada, jadi belum kucatat.\n{CODE_HELP}"
+    parts = split_coded(text, lambda t: bool(find_amounts(t)))
+    if not parts:
+        return None
+    if any(code != TODO and looks_like_income(seg) for seg, code in parts):
+        return None
+    today = ctx.today
+    replies: list[str] = []
+    intents: list[str] = []
+    drafts: list[Draft] = []
+    for seg, code in parts:
+        if code == TODO:
+            continue
+        category = CODE_CATEGORIES.get(code or "")
+        if category and re.match(r"(?:untuk\s+)?(?:yang|yg)\b", seg, re.I):  # "yang bubur ayam @MKNMM" = koreksi pos
+            found = match_category_fix(f"{strip_fix_verb(seg)} masuk ke makan")
+            if found is not None:
+                replies.append(edit_transaction(ctx, found[0], Changes(category=category)))
+                intents.append("edit_transaction")
+                continue
+        if not find_amounts(seg):
+            replies.append(f'"{seg}" nominalnya berapa? Contoh: "{seg.lower()} 10rb @{code}".')
+            intents.append("add_transactions")
+            continue
+        for it in parse_items(seg, today):
+            name = category or guess_category(it.description) or DEFAULT_CATEGORY
+            drafts.append(Draft("expense", it.amount, it.description, name, it.tx_date))
+    if drafts:
+        replies.append(propose_transactions(ctx, drafts))
+        intents.append("add_transactions")
+    todo = ", ".join(seg for seg, code in parts if code == TODO)
+    if todo:
+        calls = rule_route(todo, today) or []
+        if calls and calls[0].name in ("list_tasks", "update_task"):
+            replies.append(execute(ctx, calls[0], todo))
+            intents.append(calls[0].name)
+        else:
+            replies.append(_add_task(ctx, [], todo))
+            intents.append("add_task")
+    if not replies:
+        return None
+    return "+".join(dict.fromkeys(intents)), "\n\n".join(replies)
 
 
 def job_sources(settings: Settings) -> dict[str, bool]:
