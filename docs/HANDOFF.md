@@ -730,6 +730,17 @@ karakter deskripsi yang dilihat. Perbaikan di `app/jobs/score.py`:
   "Lihat semua (N)" ke halaman cari tersaring. Data `report_data.FinanceData.pos`; kartu lama di bawahnya tidak diubah.
 - Tes: `tests/test_web_money.py`.
 
+## 11v. Utang ke tabungan sendiri (permintaan pengguna 17 Des 2026; migrasi `0010_savings_loan`)
+- Sumber utang: (1) `@PINJAM` -> transaksi `type='loan'` (tanpa kategori, jadi TIDAK memotong jatah harian/anggaran pos);
+  "yang X @PINJAM" mengubah pengeluaran yang sudah tercatat; (2) Lain-lain lewat anggaran per siklus (dihitung dari
+  `cycle_budgets`, tidak disimpan). Berkurang lewat `type='repay'`: "bayar utang 100rb" / "lunasi utang" (hanya kalimat persis;
+  "bayar utang Budi 50rb" tetap pengeluaran biasa). Bayaran menutup yang paling lama dulu; tidak bisa lebih dari sisa.
+- Utang siklus berjalan jatuh tempo di siklus berikutnya; tidak ada pemotongan otomatis (pengguna yang membayar).
+- Tampil: balasan bot, perintah "utang", status anggaran, ringkasan pagi, pesan awal siklus, Beranda dan Keuangan dashboard.
+  "Uang saat ini" berkurang oleh yang dipinjam (bukan oleh pembayaran utang, itu pindah ke tabungan sendiri).
+  Kartu pos Tabungan tetap hanya setoran siklus itu. Laporan siklus dan "bulan ini habis buat apa" belum memuat pinjaman.
+- `app/finance/debt.py`, `agent.debt_route`, tes `tests/test_debt.py`.
+
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
 - Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python

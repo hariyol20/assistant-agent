@@ -1,17 +1,19 @@
 """Beranda: ringkasan hari ini dari tiga modul."""
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from html import escape
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.finance.bills import bill_lines
+from app.finance.debt import Debt, debt, next_due
 from app.finance.fmt import WIB, rp, rp_round, tgl, today_wib
 from app.finance.report_data import TodayFigures, today_figures
 from app.finance.service import current_cycle
 from app.models import JobListing, Task
+from app.web.modules.debt import debt_body
 from app.web.layout import (
     card_head,
     columns,
@@ -44,6 +46,8 @@ class View:
     jobs_interview: int
     greeting: str = "Hari ini"
     time_label: str = ""
+    debt: Debt | None = None
+    debt_due: date | None = None
 
 
 def greeting_for(hour: int) -> str:
@@ -81,6 +85,7 @@ def load(s: Session, now: datetime) -> View:
         jobs_saved=jobs.get("saved", 0), jobs_applied=jobs.get("applied", 0),
         jobs_interview=jobs.get("interview", 0), greeting=greeting_for(now.astimezone(WIB).hour),
         time_label=f"{now.astimezone(WIB):%H.%M} WIB",
+        debt=debt(s), debt_due=next_due(s, today),
     )
 
 
@@ -108,6 +113,8 @@ def _sentence(v: View) -> str:
         parts.append(f"{v.overdue} tugas lewat jadwal")
     if v.bills:
         parts.append(f"{len(v.bills)} tagihan menunggu perhatian")
+    if v.debt and v.debt.remaining:
+        parts.append(f"utang ke tabungan {rp(v.debt.remaining)}")
     return ", ".join(parts) + "."
 
 
@@ -134,6 +141,8 @@ def _todo_panel(v: View) -> str:
 
 def _finance_panel(v: View) -> str:
     inner = card_head("Keuangan", "wallet", aside="" if v.finance else "Belum ada siklus berjalan")
+    if v.debt and v.debt.remaining:  # paling atas supaya selalu teringat
+        inner += debt_body(v.debt, v.debt_due, limit=3)
     inner += _money_hero(v.finance) if v.finance else ""
     if v.bills:
         inner += item_list([item(escape(line), lead_html=f'<span class="ci warn">{icon("pin")}</span>')

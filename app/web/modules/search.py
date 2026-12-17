@@ -109,7 +109,8 @@ def transactions(s: Session, now: datetime, f: data.TxFilter) -> str:
     if result.earned:
         total += f" · masuk {rp(result.earned)}"
     rows = [
-        item(escape(desc), f"{tgl(day, False)} {day.year} · {'Pemasukan' if kind == 'income' else cat}",
+        item(escape(desc), f"{tgl(day, False)} {day.year} · "
+             f"{ {'income': 'Pemasukan', 'loan': 'Pakai tabungan', 'repay': 'Bayar utang'}.get(kind, cat) }",
              lead_html=lead_icon("trend", "mint") if kind == "income" else lead_icon("wallet", "butter"),
              trail_html=f'<span class="amount{" in" if kind == "income" else ""}">'
                         f'{"+" if kind == "income" else "-"}{rp(amount)}</span>')

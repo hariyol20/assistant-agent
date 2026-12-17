@@ -15,10 +15,10 @@ from typing import Any
 
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.codes import CODE_CATEGORIES, CODE_HELP, TODO, asks_codes, split_coded, strip_codes, unknown_code
+from app.codes import CODE_CATEGORIES, CODE_HELP, LOAN, TODO, asks_codes, split_coded, strip_codes, unknown_code
 from app.config import Settings
 from app.errors import log_error
-from app.finance.fmt import WIB, tgl, today_wib
+from app.finance.fmt import WIB, rp, tgl, today_wib
 from app.finance.parsing import (
     DEFAULT_CATEGORY,
     MEAL_CATEGORY,
@@ -38,10 +38,13 @@ from app.finance.parsing import (
     strip_fix_verb,
     yes_no,
 )
+from app.finance.debt import debt
 from app.finance.seed import DEFAULT_CATEGORIES
 from app.finance.service import (
     PERIODS,
     Changes,
+    debt_report,
+    mark_as_loan,
     Ctx,
     Draft,
     budget_status,
@@ -636,6 +639,7 @@ def respond(
             web_commands.route(ctx, text, settings)
             or note_route(ctx, text)
             or attachment_route(ctx, text)
+            or debt_route(ctx, strip_codes(text))
             or code_route(ctx, text)
             or category_fix_route(ctx, strip_codes(text))
             or job_commands.route(
@@ -686,6 +690,40 @@ def category_fix_route(ctx: Ctx, text: str) -> tuple[str, str] | None:
     return "edit_transaction", edit_transaction(ctx, target, Changes(category=resolve_category_name(word)))
 
 
+_REPAY_RE = re.compile(
+    r"^(?P<verb>bayar|lunasi|cicil|balikin|kembalikan)\s+(?:utang|hutang)(?:\s+(?:ke\s+)?tabungan)?"
+    r"(?:\s+(?P<rest>.+?))?[\s.!]*$", re.I)
+_DEBT_ASK_RE = re.compile(
+    r"^(?:cek\s+|lihat\s+)?(?:utang|hutang)(?:\s+(?:ku|aku|saya))?(?:\s+(?:ke\s+)?tabungan)?(?:\s+berapa)?[\s?.!]*$",
+    re.I)
+
+
+def debt_route(ctx: Ctx, text: str) -> tuple[str, str] | None:
+    """"bayar utang 100rb" / "lunasi utang" / "utang": utang ke tabungan sendiri (tanpa LLM). Kalimat lain
+    ("bayar utang Budi 50rb") bukan urusan ini dan dicatat seperti biasa."""
+    if _DEBT_ASK_RE.match(text):
+        return "debt", debt_report(ctx)
+    m = _REPAY_RE.match(" ".join(text.split()))
+    if m is None:
+        return None
+    rest = (m.group("rest") or "").strip()
+    amounts = find_amounts(rest)
+    everything = rest.lower() in ("lunas", "semua", "semuanya") or (not rest and m.group("verb").lower() == "lunasi")
+    if rest and not everything and not (len(amounts) == 1 and rest == amounts[0].text.strip()):
+        return None
+    owed = debt(ctx.session).remaining
+    if not owed:
+        return "debt", ('Nggak ada utang ke tabungan. Kalau utang ke orang lain, sebut namanya, '
+                        'mis. "bayar utang Budi 100rb".')
+    if not everything and not amounts:
+        return "debt", f'Utang ke tabungan {rp(owed)}. Bayar berapa? Mis. "bayar utang 100rb" atau "lunasi utang".'
+    amount = owed if everything else amounts[0].value
+    if amount > owed:
+        return "debt", (f"Utangmu tinggal {rp(owed)}, jadi {rp(amount)} kelebihan dan belum kucatat. "
+                        'Ketik "lunasi utang", sisanya catat sebagai "nabung ...".')
+    return "debt", propose_transactions(ctx, [Draft("repay", amount, "Bayar utang tabungan", None, ctx.today)])
+
+
 def code_route(ctx: Ctx, text: str) -> tuple[str, str] | None:
     """Perintah berkode unik (@TODO, @KOSAN, ...) diproses KODE, tanpa LLM: kode yang menentukan tujuannya.
     None = tidak berkode, atau pemasukan (biar jalur biasa yang menanganinya)."""
@@ -713,11 +751,20 @@ def code_route(ctx: Ctx, text: str) -> tuple[str, str] | None:
                 replies.append(edit_transaction(ctx, found[0], Changes(category=category)))
                 intents.append("edit_transaction")
                 continue
+        if code == LOAN and re.match(r"(?:untuk\s+)?(?:yang|yg)\b", seg, re.I):  # "yang denda @PINJAM" = jadikan utang
+            found = match_category_fix(f"{strip_fix_verb(seg)} masuk ke makan")
+            if found is not None:
+                replies.append(mark_as_loan(ctx, found[0]))
+                intents.append("edit_transaction")
+                continue
         if not find_amounts(seg):
             replies.append(f'"{seg}" nominalnya berapa? Contoh: "{seg.lower()} 10rb @{code}".')
             intents.append("add_transactions")
             continue
         for it in parse_items(seg, today):
+            if code == LOAN:
+                drafts.append(Draft("loan", it.amount, it.description, None, it.tx_date))
+                continue
             name = category or guess_category(it.description) or DEFAULT_CATEGORY
             drafts.append(Draft("expense", it.amount, it.description, name, it.tx_date))
     if drafts:

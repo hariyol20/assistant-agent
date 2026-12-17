@@ -211,6 +211,7 @@ border-radius:999px;background:var(--soft);color:var(--ink);font-weight:600;font
 .more svg.ic{width:18px;height:18px}
 main>a.more{margin:0 0 14px}
 .empty{padding:14px 16px;border-radius:20px;background:var(--soft);color:var(--ink2);text-align:center;font-size:var(--fs-sm)}
+.debt{margin:0 0 14px}.debt>.notice{margin:0 0 8px}
 .notice{padding:11px 16px;border-radius:20px;background:var(--warn-soft);font-size:var(--fs-sm);margin:10px 0 0}
 .searchbar{display:flex;align-items:center;gap:10px;margin:0 0 16px;padding:8px 8px 8px 18px;border-radius:999px;
 background:var(--surface);color:var(--ink2);font-size:var(--fs-body)}

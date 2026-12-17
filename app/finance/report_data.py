@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.finance.bills import bill_lines
 from app.finance.cycle import cycle_days
+from app.finance.debt import Debt, debt, next_due
 from app.finance.service import all_categories, compute_status, cycle_target, setting_int
 from app.models import BudgetCycle, Category, CycleBudget, Transaction
 
@@ -113,6 +114,9 @@ class FinanceData:
     top: list[TxRow] = field(default_factory=list)
     recent: list[TxRow] = field(default_factory=list)
     pos: list[PosRow] = field(default_factory=list)
+    loan_spent: int = 0  # dibayar pakai tabungan siklus ini
+    debt: Debt | None = None  # utang ke tabungan (semua siklus)
+    debt_due: date | None = None  # siklus berikutnya
 
 
 def list_cycles(s: Session, limit: int = SELECTABLE_CYCLES) -> list[BudgetCycle]:
@@ -288,6 +292,9 @@ def finance_data(s: Session, cycles: list[BudgetCycle], cycle: BudgetCycle, toda
         for i, c in sorted(cats.items(), key=lambda kv: (order.get(kv[1].name, len(order)), kv[1].name))
         if budget.get(i, 0) or spent.get(i, 0)
     ]
+    data.loan_spent = int(s.scalar(select(func.coalesce(func.sum(Transaction.amount), 0)).where(
+        Transaction.type == "loan", Transaction.deleted_at.is_(None), in_cycle)))
+    data.debt, data.debt_due = debt(s), next_due(s, today)
     return data
 
 

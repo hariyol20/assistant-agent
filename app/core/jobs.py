@@ -39,6 +39,7 @@ from app.finance.service import (
     compute_status,
     current_cycle,
     cycle_report,
+    debt_line,
     get_setting,
     last_closed_cycle,
     setting_int,
@@ -376,7 +377,7 @@ def queue_evening_nudge(s: Session, now: datetime) -> None:
     if queued(s, key):
         return
     n = s.scalar(select(func.count()).select_from(Transaction).where(
-        Transaction.type == "expense", Transaction.deleted_at.is_(None),
+        Transaction.type.in_(("expense", "loan")), Transaction.deleted_at.is_(None),
         (Transaction.tx_date == today) | (Transaction.created_at >= at_wib(today, time(0))),
     ))
     if n:
@@ -559,6 +560,9 @@ def morning_text(s: Session, now: datetime, merged: list[OutboundQueue]) -> str:
     if bills:
         lines.append(f"🏠 Tagihan {BILL_LOOKAHEAD_DAYS} hari ke depan:")
         lines += bills
+    owed = debt_line(Ctx(s, now, "tick"))
+    if owed:
+        lines.append(owed)
     note = error_note(s, now)
     if note:
         lines.append(note)

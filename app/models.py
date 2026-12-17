@@ -115,11 +115,11 @@ class Transaction(Base):
     __tablename__ = "transactions"
     __table_args__ = (
         CheckConstraint("amount > 0", name="transactions_amount_positive"),
-        CheckConstraint("type in ('expense', 'income')", name="transactions_type_valid"),
+        CheckConstraint("type in ('expense', 'income', 'loan', 'repay')", name="transactions_type_valid"),
     )
 
     id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
-    type: Mapped[str] = mapped_column(Text, nullable=False, server_default="expense")  # expense | income
+    type: Mapped[str] = mapped_column(Text, nullable=False, server_default="expense")  # expense | income | loan | repay
     amount: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
     category_id: Mapped[int | None] = mapped_column(ForeignKey("categories.id"))
     description: Mapped[str | None] = mapped_column(Text)

@@ -28,6 +28,7 @@ from app.web.layout import (
     tile,
     tiles,
 )
+from app.web.modules.debt import debt_body
 from app.web.modules.search import TX_PATH, link
 
 EXPORT_FORM = (
@@ -94,7 +95,7 @@ _POS_LOOK = {  # nama pos -> (ikon, warna panel)
 def _money_card(d: FinanceData) -> str:
     """Kartu besar: uang yang masih ada. Tabungan tetap uang sendiri, jadi tidak mengurangi angka ini."""
     income = d.income_base + d.income_extra
-    out = d.fixed_spent + d.var_spent
+    out = d.fixed_spent + d.var_spent + d.loan_spent
     note = f"Masuk {rp(income)}, terpakai {rp(out)}"
     note += f" · termasuk tabungan {rp(d.saving_spent)}" if d.saving_spent else " · tabungan belum disisihkan"
     extras = [("Pemasukan", rp(income)), ("Terpakai", rp(out)), ("Ditabung", rp(d.saving_spent))]
@@ -103,6 +104,14 @@ def _money_card(d: FinanceData) -> str:
         extras.append(("Belum masuk pos", rp(free)))
     label = "Uang saat ini" if d.is_current else "Sisa uang siklus ini"
     return hero(label, rp(income - out), note, extras=extras)
+
+
+def _debt_card(d: FinanceData) -> str:
+    """Utang ke tabungan sendiri: sisa, kapan dibayar, dan dipakai untuk apa."""
+    owed = d.debt
+    if owed is None or not owed.remaining:
+        return ""
+    return card("Utang ke tabungan", debt_body(owed, d.debt_due), "pin", panel_tone="rose")
 
 
 def _pos_card(d: FinanceData, p: PosRow) -> str:
@@ -260,8 +269,9 @@ def _tx_list(rows: list[TxRow]) -> str:
     for t in rows:
         income = t.type == "income"
         amount = ("+" if income else "-") + rp(t.amount)
+        label = "Pemasukan" if income else {"loan": "Pakai tabungan", "repay": "Bayar utang"}.get(t.type, t.category)
         out.append(item(
-            escape(t.description), f"{tgl(t.day, False)} · {'Pemasukan' if income else t.category}",
+            escape(t.description), f"{tgl(t.day, False)} · {label}",
             lead_html=lead_icon("trend", "mint") if income else lead_icon("wallet", "butter"),
             trail_html=f'<span class="amount{" in" if income else ""}">{amount}</span>',
         ))
@@ -280,7 +290,7 @@ def render(view: View) -> str:
         )
     when = f"hari ke-{d.day_no} dari {d.total_days}" if d.is_current else f"selesai, {d.total_days} hari"
     html = (heading(f"Siklus {_short(d.start)} – {_short(d.end)}", when) + searchbar(TX_PATH, "Cari transaksi, kategori, atau catatan…")
-            + _chips(view) + _money_card(d) + _pos_cards(d) + _summary(d))
+            + _chips(view) + _money_card(d) + _debt_card(d) + _pos_cards(d) + _summary(d))
     bills = ""
     if d.bills:
         bills = card("Tagihan", item_list([item(escape(line)) for line in d.bills]), "calendar", panel_tone="peach")

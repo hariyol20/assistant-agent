@@ -8,13 +8,14 @@ import difflib
 import re
 
 TODO = "TODO"
+LOAN = "PINJAM"  # dibayar pakai uang tabungan: jadi utang
 CODE_CATEGORIES = {
     "KOSAN": "Kos & Tempat Tinggal",
     "MKNMM": "Makan & Minum",
     "TBG": "Tabungan",
     "LAIN": "Lain-lain",
 }
-CODES = (TODO, *CODE_CATEGORIES)
+CODES = (TODO, LOAN, *CODE_CATEGORIES)
 
 _CODE_RE = re.compile(r"(?<![A-Za-z_/@.])@(" + "|".join(CODES) + r")(?![\w@]|\.\w)", re.I)
 _ASK_RE = re.compile(r"^(?:apa\s+)?(?:daftar\s+|list\s+)?kode(?:\s*unik)?(?:nya)?(?:\s+apa(?:\s+(?:aja|saja))?)?[\s?!.]*$", re.I)
@@ -28,6 +29,8 @@ CODE_HELP = (
     "• @MKNMM — makan & minum: \"nasi padang 18rb @MKNMM\"\n"
     "• @TBG — tabungan: \"nabung 2jt @TBG\"\n"
     "• @LAIN — lain-lain: \"parkir 2rb @LAIN\"\n"
+    "• @PINJAM — dibayar pakai uang tabungan (jadi utang): \"denda motor 300rb @PINJAM\"\n"
+    "  Bayar utangnya: \"bayar utang 100rb\" atau \"lunasi utang\". Cek: \"utang\".\n"
     "Tanpa kode juga bisa; bot menebak seperti biasa. Lupa kodenya? Ketik \"kode unik\"."
 )
 

@@ -203,7 +203,7 @@ def _finance(s: Session, req: ExportRequest, now: datetime) -> ExportFile | str:
         if tx.deleted_at is None:
             if tx.type == "expense":
                 spent += int(tx.amount)
-            else:
+            elif tx.type == "income":
                 earned += int(tx.amount)
         rows.append([
             tx.id, tx.tx_date.isoformat(), tx.type, csv_safe(cat_name), csv_safe(tx.description), int(tx.amount),

@@ -197,6 +197,10 @@ def _draft_line(d: Draft, show_date: bool) -> str:
     if d.type == "income":
         label = "gaji/pemasukan dasar" if d.income_kind == "base" else "pemasukan tambahan"
         return f"• {d.description}: +{rp(d.amount or 0)} ({label}){when}"
+    if d.type == "loan":
+        return f"• {d.description}: {rp(d.amount or 0)} (pakai tabungan, jadi utang){when}"
+    if d.type == "repay":
+        return f"• Bayar utang tabungan: {rp(d.amount or 0)}{when}"
     return f"• {d.description}: {rp(d.amount or 0)} ({d.category}){when}"
 
 
@@ -261,6 +265,8 @@ def commit_transactions(ctx: Ctx, drafts: list[Draft], start_cycle: bool = False
     expenses = [tx for tx in created if tx.type == "expense"]
     if expenses:
         lines += _after_expense(ctx, expenses)
+    if any(tx.type in ("loan", "repay") for tx in created):
+        lines.append(debt_line(ctx) or "Utang ke tabungan sudah lunas 🎉")
     if extra_ids:
         set_pending(ctx, "extra_alloc", {"tx_ids": extra_ids})
         lines.append("Pemasukan tambahan ini masuk ke mana: tabungan atau jatah biasa?")
@@ -288,10 +294,61 @@ def _after_expense(ctx: Ctx, txs: list[Transaction]) -> list[str]:
     return lines
 
 
+def debt_line(ctx: Ctx) -> str | None:
+    """Satu baris utang ke tabungan (None bila tidak ada). Dipakai balasan, ringkasan pagi, awal siklus."""
+    from app.finance.debt import debt
+
+    ctx.session.flush()
+    d = debt(ctx.session)
+    if not d.remaining:
+        return None
+    cycle = current_cycle(ctx.session)
+    if cycle is None:
+        return f"🪣 Utang ke tabungan: {rp(d.remaining)}."
+    day = setting_int(ctx.session, "expected_cycle_day", 17)
+    next_start = cycle_days(cycle.start_date, ctx.today, day).next_start
+    parts = []
+    if d.overdue:
+        parts.append(f"{rp(d.overdue)} dari siklus lalu, bayar siklus ini")
+    if d.upcoming:
+        parts.append(f"{rp(d.upcoming)} bayar di siklus mulai {tgl(next_start, False)}")
+    return f"🪣 Utang ke tabungan: {rp(d.remaining)} ({'; '.join(parts)})."
+
+
+def debt_report(ctx: Ctx) -> str:
+    """Jawaban "utang": sisa dan dipakai untuk apa."""
+    from app.finance.debt import debt
+
+    d = debt(ctx.session)
+    if not d.remaining:
+        return "Nggak ada utang ke tabungan. 👍"
+    lines = [debt_line(ctx) or ""]
+    lines += [f"• {e.description}: {rp(e.remaining)}" + (f" (dari {rp(e.amount)})" if e.remaining < e.amount else "")
+              for e in d.open_entries[:10]]
+    if len(d.open_entries) > 10:
+        lines.append(f"…dan {len(d.open_entries) - 10} lagi.")
+    lines.append('Bayar: "bayar utang 100rb" atau "lunasi utang".')
+    return "\n".join(lines)
+
+
+def mark_as_loan(ctx: Ctx, target: str) -> str:
+    """Catatan pengeluaran yang sudah ada ternyata dibayar pakai tabungan: ubah jadi utang (bisa di-undo)."""
+    s = ctx.session
+    tx = find_transaction(s, target, ctx.today)
+    if tx is None or tx.type != "expense":
+        return f'Hmm, nggak nemu pengeluaran "{target}" dalam 30 hari terakhir. Sebut namanya lagi ya.'
+    before = tx_snapshot(tx)
+    tx.type, tx.category_id = "loan", None
+    s.flush()
+    log_action(ctx, "transaction", tx.id, "update", before, tx_snapshot(tx))
+    return "\n".join([f"✏️ {tx.description} {rp(int(tx.amount))} sekarang dibayar pakai tabungan.",
+                      debt_line(ctx) or "", UNDO_HINT])
+
+
 def _saving_cover_text(st: "Status") -> str:
     left = cycle_target(st.cycle, "ideal") - st.from_saving
     return (f"🪣 {LAIN} lewat {rp(st.from_saving)} siklus ini → diambil dari tabungan "
-            f"(sisa tabungan siklus ini {rp(left)}).")
+            f"(sisa tabungan siklus ini {rp(left)}). Ini jadi utang yang dibayar siklus depan.")
 
 
 def _today_footer(ctx: Ctx, st: "Status | None" = None) -> str:
@@ -355,6 +412,9 @@ def start_new_cycle(ctx: Ctx, start: date, income_amount: int) -> str:
 
     # Pengingat H-3 kos (tgl 17 = awal siklus) digabung ke pesan awal siklus.
     lines += bill_lines(s, ctx.today, until=days.next_start)
+    owed = debt_line(ctx)
+    if owed:
+        lines.append(owed + ' Cicil kapan bisa: "bayar utang 100rb".')
     if closed_note:
         lines.insert(0, closed_note)
     return "\n".join(lines)
@@ -510,6 +570,9 @@ def budget_status(ctx: Ctx, category: str | None = None) -> str:
         lines += bill_lines(s, ctx.today, category_id=cat.id)
         return "\n".join(lines)
 
+    owed = debt_line(ctx)
+    if owed:
+        lines.append(owed)
     allow = st.flex_allowance
     lines.append(f"💸 Jatah fleksibel hari ini: {rp_round(allow)} · terpakai {rp(st.flex_spent_today)} · "
                  f"sisa {_left_text(allow - st.flex_spent_today)}")
