@@ -77,12 +77,11 @@ class PosRow:
 
 @dataclass
 class TodayFigures:
-    flex_allowance: float
-    flex_spent_today: int
+    day_allowance: int  # jatah makan per hari
+    day_spent: int  # makan hari ini
     flex_left_cycle: int
     flex_budget: int
-    makan_allowance: float | None
-    makan_spent_today: int
+    lain_left: int | None  # sisa Lain-lain siklus ini
 
 
 @dataclass
@@ -319,10 +318,9 @@ def finance_data(s: Session, cycles: list[BudgetCycle], cycle: BudgetCycle, toda
 def today_figures(s: Session, cycle: BudgetCycle, today: date) -> TodayFigures:
     """Angka jatah hari ini, persis sumber yang dipakai bot (`compute_status`)."""
     st = compute_status(s, cycle, today)
-    makan = st.makan_id
+    lain = st.lain_id
     return TodayFigures(
-        flex_allowance=st.flex_allowance, flex_spent_today=st.flex_spent_today,
+        day_allowance=st.day_allowance, day_spent=st.day_spent,
         flex_left_cycle=st.flex_budget - st.flex_spent, flex_budget=st.flex_budget,
-        makan_allowance=st.allowance(makan) if makan else None,
-        makan_spent_today=st.spent_today.get(makan, 0) if makan else 0,
+        lain_left=st.budget.get(lain, 0) - st.spent.get(lain, 0) if lain else None,
     )

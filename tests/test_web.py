@@ -144,7 +144,7 @@ def test_halaman_dan_escape(web, session_factory):
     seed(session_factory)
     sign_in(web, session_factory)
     home = web.get("/dashboard")
-    assert home.status_code == 200 and "Sisa jatah hari ini" in home.text and "Diperbarui" in home.text
+    assert home.status_code == 200 and "Sisa jatah makan hari ini" in home.text and "Diperbarui" in home.text
     assert "&lt;img src=x" in home.text and "<img src=x" not in home.text
     money = web.get("/dashboard/keuangan")
     assert money.status_code == 200 and "Anggaran per kategori" in money.text and "Rp25.000" in money.text

@@ -159,10 +159,10 @@ def _summary(d: FinanceData) -> str:
         return hero("Pengeluaran variabel", rp(d.var_spent), var_note, share=var_share,
                     over=d.var_spent > d.var_budget) + tiles(saving)
     t = d.today
-    left = t.flex_allowance - t.flex_spent_today
-    share = 100 * t.flex_spent_today / t.flex_allowance if t.flex_allowance > 0 else 100 if t.flex_spent_today else 0
-    top = hero("Sisa jatah hari ini", _left(left),
-               f"Terpakai {rp(t.flex_spent_today)} dari jatah {rp_round(t.flex_allowance)}",
+    left = t.day_allowance - t.day_spent
+    share = 100 * t.day_spent / t.day_allowance if t.day_allowance > 0 else 100 if t.day_spent else 0
+    top = hero("Sisa jatah makan hari ini", _left(left),
+               f"Terpakai {rp(t.day_spent)} dari jatah {rp(t.day_allowance)}",
                share=share, over=left < 0)
     return top + tiles(
         tile("Sisa anggaran fleksibel", _left(t.flex_left_cycle), f"dari {rp(t.flex_budget)}", symbol="wallet",

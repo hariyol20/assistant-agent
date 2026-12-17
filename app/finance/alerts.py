@@ -63,7 +63,7 @@ def check_budget_alerts(ctx, st, category_ids: set[int]) -> list[str]:
         if cat is None or cat.kind != "variable":
             continue
         levels = levels_reached(st.spent.get(cid, 0), st.budget.get(cid, 0), st.days.day_no, st.days.total,
-                                cat.in_daily_allowance)
+                                cid == st.makan_id)  # laju per hari hanya untuk makan; Lain-lain fleksibel
         if levels:
             reached[cid] = levels
     if not reached:
@@ -84,5 +84,5 @@ def check_budget_alerts(ctx, st, category_ids: set[int]) -> list[str]:
     for cid in sorted(best):
         cat = cats[cid]
         out.append(alert_text(best[cid], cat.name, st.spent.get(cid, 0), st.budget.get(cid, 0), st.days.day_no,
-                              st.days.total, st.days.left, cat.in_daily_allowance))
+                              st.days.total, st.days.left, cid == st.makan_id))
     return out

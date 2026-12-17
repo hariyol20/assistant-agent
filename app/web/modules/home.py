@@ -94,14 +94,14 @@ def _left(amount: float) -> str:
 
 
 def _money_hero(t: TodayFigures) -> str:
-    left = t.flex_allowance - t.flex_spent_today
+    left = t.day_allowance - t.day_spent
     extras = []
-    if t.makan_allowance is not None:
-        extras.append(("Sisa makan hari ini", _left(t.makan_allowance - t.makan_spent_today)))
+    if t.lain_left is not None:
+        extras.append(("Sisa Lain-lain", _left(t.lain_left)))
     extras.append(("Sisa anggaran siklus", _left(t.flex_left_cycle)))
-    share = 100 * t.flex_spent_today / t.flex_allowance if t.flex_allowance > 0 else 100 if t.flex_spent_today else 0
-    return hero("Sisa jatah hari ini", _left(left),
-                f"Terpakai {rp(t.flex_spent_today)} dari jatah {rp_round(t.flex_allowance)}",
+    share = 100 * t.day_spent / t.day_allowance if t.day_allowance > 0 else 100 if t.day_spent else 0
+    return hero("Sisa jatah makan hari ini", _left(left),
+                f"Terpakai {rp(t.day_spent)} dari jatah {rp(t.day_allowance)}",
                 share=share, over=left < 0, extras=extras, flat=True)
 
 

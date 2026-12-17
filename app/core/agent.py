@@ -47,6 +47,7 @@ from app.finance.service import (
     mark_as_loan,
     move_from_saving,
     saving_report,
+    set_daily_allowance,
     set_saving_opening,
     set_saving_target,
     Ctx,
@@ -105,6 +106,7 @@ HELP = (
     '• cek: "sisa jatah harian berapa?", "bulan ini paling banyak habis buat apa?"\n'
     '• anggaran/siklus: "anggaran lain-lain jadi 700rb", "gaji masuk 5.729.000"\n'
     '• tabungan bulan ini lebih sedikit: "target tabungan 1,5jt" (siklus ini saja)\n'
+    '• jatah makan harian (Rp50.000): "jatah harian 60rb"\n'
     '• pindah dari tabungan ke pos (jadi utang): "300rb @PINDAH @LAIN"\n'
     '• saldo: "saldo tabungan", "saldo tabungan awal 5jt" (tabungan sebelum pakai bot)\n'
     '• tagihan kos: "bayar kos 1.550.000" (otomatis lunas), "kos udah dibayar belum?"\n'
@@ -648,6 +650,7 @@ def respond(
             or attachment_route(ctx, text)
             or saving_route(ctx, strip_codes(text))
             or move_route(ctx, text)
+            or daily_route(ctx, strip_codes(text))
             or target_route(ctx, text)
             or debt_route(ctx, strip_codes(text))
             or code_route(ctx, text)
@@ -747,6 +750,21 @@ def move_route(ctx: Ctx, text: str) -> tuple[str, str] | None:
     if pos is None:
         return None
     return "move_from_saving", move_from_saving(ctx, amounts[0].value, pos)
+
+
+_DAILY_RE = re.compile(
+    r"^(?:ubah\s+|ganti\s+|set\s+)?jatah\s+(?:harian|makan(?:\s+harian)?)(?:\s+(?:jadi|=))?\s+(?P<amt>.+?)[\s.!]*$", re.I)
+
+
+def daily_route(ctx: Ctx, text: str) -> tuple[str, str] | None:
+    """"jatah harian 60rb": ubah jatah makan per hari (tanpa LLM)."""
+    m = _DAILY_RE.match(text)
+    if m is None:
+        return None
+    amounts = find_amounts(m.group("amt"))
+    if len(amounts) != 1 or m.group("amt").strip() != amounts[0].text.strip():
+        return None
+    return "set_daily_allowance", set_daily_allowance(ctx, amounts[0].value)
 
 
 _OPENING_RE = re.compile(

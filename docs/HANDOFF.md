@@ -771,6 +771,13 @@ karakter deskripsi yang dilihat. Perbaikan di `app/jobs/score.py`:
   = min(1 juta, ideal) untuk semua siklus. Balasan setor, kartu Keuangan, rekap, dan ringkasan pagi 7 hari terakhir siklus
   (bila di bawah minimal) menampilkannya. Tes: `tests/test_move_saving.py`.
 
+## 11aa. Jatah harian hanya makan, tetap Rp50.000 (17 Des 2026; tanpa migrasi)
+- Keputusan pengguna (menggantikan "(Makan + Lain-lain) / sisa hari" di 3b): jatah harian = angka tetap 50.000 untuk makan saja
+  (setting `daily_allowance`, "jatah harian 60rb", bisa di-undo). Lain-lain fleksibel: tanpa jatah harian dan tanpa peringatan
+  laju/"per hari". Jatah tidak menyusut bila kemarin boros. `flex_budget` (Makan + Lain-lain) tetap dipakai untuk "sisa anggaran
+  fleksibel". 31 x 50.000 = 1.550.000, lebih 50.000 dari pos Makan 1.500.000 (anggaran pos tidak diubah).
+- Tes: `tests/test_daily_allowance.py`.
+
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
 - Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python

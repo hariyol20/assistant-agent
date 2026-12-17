@@ -44,7 +44,7 @@ def test_pinjam_jadi_utang_tanpa_memotong_jatah(session_factory, talk):
     assert "pakai tabungan, jadi utang" in reply and "Utang ke tabungan: Rp300.000" in reply
     assert "bayar di siklus mulai 17 Jan" in reply
     assert txs(session_factory) == [("loan", None, 300_000)]
-    assert "Sisa jatah hari ini: Rp68.300" in talk("parkir 2rb @LAIN")  # pinjaman tidak memotong jatah
+    assert "Sisa jatah makan hari ini: Rp50.000" in talk("parkir 2rb @LAIN")  # pinjaman tidak memotong jatah
     assert owed(session_factory) == (300_000, 0, 300_000)
     talk("undo")
     talk("undo")

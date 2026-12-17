@@ -90,7 +90,7 @@ def test_kiriman_memulai_siklus_setelah_ya(talk, session_factory):
     [cycle] = cycles(session_factory)
     assert cycle.start_date == date(2026, 12, 17) and cycle.end_date is None
     assert "17 Des – Sab, 16 Jan (31 hari)" in reply
-    assert "Jatah harian fleksibel: ~Rp70.300/hari (makan ~Rp48.400/hari)" in reply
+    assert "Jatah makan: Rp50.000/hari. Lain-lain fleksibel" in reply
     with session_factory() as s:
         snap = {r.category_id: int(r.amount) for r in s.scalars(select(CycleBudget))}
     assert len(snap) == 4 and sum(snap.values()) == 5_729_000
@@ -140,16 +140,14 @@ def test_sisa_jatah_harian(talk, session_factory):
     talk("makan siang 25rb, kopi 18k, parkir 2000")
     reply = talk("sisa jatah harian berapa?")
     assert "hari ke-1/31 (sisa 31 hari)" in reply
-    # 2.179.000 / 31 = 70.290 -> Rp70.300; sisa 70.290 - 45.000 = 25.290 -> Rp25.300
-    assert "Jatah fleksibel hari ini: Rp70.300 · terpakai Rp45.000 · sisa Rp25.300" in reply
-    # Makan: 1.500.000 / 31 = 48.387; terpakai 25.000 (kopi = jajan) -> sisa 23.387
-    assert "Makan hari ini: jatah Rp48.400 · terpakai Rp25.000 · sisa Rp23.400" in reply
+    # Jatah harian = makan saja, tetap 50.000; kopi (jajan) dan parkir tidak memotongnya.
+    assert "Jatah makan hari ini: Rp50.000 · terpakai Rp25.000 · sisa Rp25.000" in reply
 
-    # Hari berikutnya: sisa anggaran dibagi sisa hari (30), bukan 30 tetap dari awal.
+    # Hari berikutnya: jatahnya tetap 50.000 lagi.
     talk.now = datetime(2026, 12, 18, 3, 0, tzinfo=UTC)
     reply = talk("sisa jatah harian berapa?")
     assert "hari ke-2/31 (sisa 30 hari)" in reply
-    assert "Jatah fleksibel hari ini: Rp71.100" in reply  # (2.179.000 - 45.000) / 30 = 71.133
+    assert "Jatah makan hari ini: Rp50.000 · terpakai Rp0 · sisa Rp50.000" in reply
 
 
 def test_tabungan_dan_kos_tidak_masuk_jatah(talk, session_factory):
@@ -158,7 +156,7 @@ def test_tabungan_dan_kos_tidak_masuk_jatah(talk, session_factory):
     talk("nabung 2jt")
     talk("bayar kos 1.550.000")
     reply = talk("sisa jatah harian berapa?")
-    assert "Jatah fleksibel hari ini: Rp70.300 · terpakai Rp0" in reply
+    assert "Jatah makan hari ini: Rp50.000 · terpakai Rp0" in reply
     assert "💰 Tabungan Rp2.000.000 (target Rp2.000.000)" in reply
 
 
@@ -329,8 +327,7 @@ def test_lain_lain_lewat_ditutup_tabungan(talk):
     # Jatah makan tidak ikut terpotong oleh bagian yang ditutup tabungan.
     talk.now = datetime(2026, 12, 18, 3, 0, tzinfo=UTC)
     reply = talk("sisa jatah harian berapa?")
-    assert "Jatah fleksibel hari ini: Rp50.000" in reply  # (2.179.000 - 679.000) / 30
-    assert "🍚 Makan hari ini: jatah Rp50.000" in reply
+    assert "Jatah makan hari ini: Rp50.000" in reply
 
 
 def test_llm_jajan_tetap_lain_lain(talk_llm, fake_llm, session_factory):

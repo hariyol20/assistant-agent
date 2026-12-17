@@ -16,7 +16,7 @@ from sqlalchemy import case, delete, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
-from app.finance.cycle import CycleDays, cycle_days, daily_allowance
+from app.finance.cycle import CycleDays, cycle_days
 from app.finance.fmt import pct, rp, rp_round, tgl, today_wib
 from app.finance.parsing import (
     DEFAULT_CATEGORY,
@@ -447,8 +447,7 @@ def _today_footer(ctx: Ctx, st: "Status | None" = None) -> str:
         cycle = current_cycle(s)
         st = compute_status(s, cycle, today) if cycle is not None else None
     if st is not None:
-        left = st.flex_allowance - st.flex_spent_today
-        parts.append(f"Sisa jatah hari ini: {rp_round(left)}")
+        parts.append(f"Sisa jatah makan hari ini: {_left_text(st.day_allowance - st.day_spent)}")
     return " | ".join(parts)
 
 
@@ -487,8 +486,7 @@ def start_new_cycle(ctx: Ctx, start: date, income_amount: int) -> str:
     days = st.days
     lines = [
         f"🔄 Siklus baru: {tgl(start)} – {tgl(days.next_start - timedelta(days=1))} ({days.total} hari).",
-        f"Jatah harian fleksibel: ~{rp_round(st.flex_budget / days.total)}/hari "
-        f"(makan ~{rp_round(st.makan_budget / days.total)}/hari).",
+        f"Jatah makan: {rp(st.day_allowance)}/hari. {LAIN} fleksibel (tanpa jatah harian).",
         "Pos: " + _plan_text(s),
         f"Tip: transfer tabungan {rp(saving)} dulu (minimal {rp(min(SAVING_MIN, saving))}), "
         f"lalu catat \"nabung {_short_jt(saving)}\".",
@@ -550,6 +548,7 @@ class Status:
     flex_ids: set[int] = field(default_factory=set)
     makan_id: int | None = None
     lain_id: int | None = None
+    daily_limit: int = 50_000  # jatah makan per hari (angka tetap); Lain-lain fleksibel, tanpa jatah harian
 
     @property
     def flex_budget(self) -> int:
@@ -576,20 +575,17 @@ class Status:
         return sum(self.spent.get(i, 0) for i in self.flex_ids) - self.from_saving
 
     @property
-    def flex_spent_today(self) -> int:
-        return sum(self.spent_today.get(i, 0) for i in self.flex_ids) - self.from_saving_today
+    def day_allowance(self) -> int:
+        return self.daily_limit
 
     @property
-    def flex_allowance(self) -> float:
-        return daily_allowance(self.flex_budget, self.flex_spent - self.flex_spent_today, self.days.left)
+    def day_spent(self) -> int:
+        """Yang membebani jatah hari ini: hanya makan."""
+        return self.spent_today.get(self.makan_id, 0) if self.makan_id else 0
 
     @property
     def makan_budget(self) -> int:
         return self.budget.get(self.makan_id, 0) if self.makan_id else 0
-
-    def allowance(self, cat_id: int) -> float:
-        before = self.spent.get(cat_id, 0) - self.spent_today.get(cat_id, 0)
-        return daily_allowance(self.budget.get(cat_id, 0), before, self.days.left)
 
 
 def _live_expense() -> Any:
@@ -631,6 +627,7 @@ def compute_status(s: Session, cycle: BudgetCycle, today: date) -> Status:
         extra_spend=int(extra_spend), flex_ids={c.id for c in cats if c.in_daily_allowance},
         makan_id=next((c.id for c in cats if c.name == MAKAN), None),
         lain_id=next((c.id for c in cats if c.name == LAIN), None),
+        daily_limit=setting_int(s, DAILY_KEY, DAILY_DEFAULT),
     )
 
 
@@ -669,10 +666,9 @@ def budget_status(ctx: Ctx, category: str | None = None) -> str:
     if cat is not None:
         b, sp = st.budget.get(cat.id, 0), st.spent.get(cat.id, 0)
         lines.append(f"{cat.name}: terpakai {rp(sp)} dari {rp(b)} ({pct(sp, b)}), sisa {_left_text(b - sp)}")
-        if cat.in_daily_allowance:
-            allow = st.allowance(cat.id)
-            lines.append(f"Jatah hari ini {rp_round(allow)} · terpakai {rp(st.spent_today.get(cat.id, 0))} · "
-                         f"sisa {_left_text(allow - st.spent_today.get(cat.id, 0))}")
+        if cat.id == st.makan_id:
+            lines.append(f"Jatah hari ini {rp(st.day_allowance)} · terpakai {rp(st.day_spent)} · "
+                         f"sisa {_left_text(st.day_allowance - st.day_spent)}")
         if cat.id == st.lain_id and st.from_saving:
             lines.append(_saving_cover_text(st))
         lines += bill_lines(s, ctx.today, category_id=cat.id)
@@ -681,14 +677,8 @@ def budget_status(ctx: Ctx, category: str | None = None) -> str:
     owed = debt_line(ctx)
     if owed:
         lines.append(owed)
-    allow = st.flex_allowance
-    lines.append(f"💸 Jatah fleksibel hari ini: {rp_round(allow)} · terpakai {rp(st.flex_spent_today)} · "
-                 f"sisa {_left_text(allow - st.flex_spent_today)}")
-    if st.makan_id:
-        m_allow = st.allowance(st.makan_id)
-        m_today = st.spent_today.get(st.makan_id, 0)
-        lines.append(f"🍚 Makan hari ini: jatah {rp_round(m_allow)} · terpakai {rp(m_today)} · "
-                     f"sisa {_left_text(m_allow - m_today)}")
+    lines.append(f"🍚 Jatah makan hari ini: {rp(st.day_allowance)} · terpakai {rp(st.day_spent)} · "
+                 f"sisa {_left_text(st.day_allowance - st.day_spent)}")
     lines.append(f"Sisa anggaran fleksibel: {_left_text(st.flex_budget - st.flex_spent)} dari {rp(st.flex_budget)}")
     lines.append("Per kategori (terpakai / anggaran):")
     for c in st.cats:
@@ -1071,6 +1061,17 @@ def set_saving_target(ctx: Ctx, amount: int, pos: str | None = None) -> str:
     ])
 
 
+DAILY_KEY, DAILY_DEFAULT = "daily_allowance", 50_000  # jatah makan per hari (keputusan pengguna 17 Des)
+
+
+def set_daily_allowance(ctx: Ctx, amount: int) -> str:
+    s = ctx.session
+    old = setting_int(s, DAILY_KEY, DAILY_DEFAULT)
+    set_setting(s, DAILY_KEY, str(amount))
+    log_action(ctx, "daily_allowance", None, "update", {"value": old}, {"value": amount})
+    return "\n".join([f"🍚 Jatah makan harian: {rp(old)} → {rp(amount)}.", UNDO_HINT])
+
+
 # --- pemasukan tambahan -----------------------------------------------------------
 
 _ALLOC = {
@@ -1151,6 +1152,9 @@ def _revert(s: Session, a: ActionLog, now: datetime) -> str | None:
 
         set_setting(s, OPENING_KEY, str(before["value"]))
         return f"• Saldo awal tabungan kembali {rp(before['value'])}"
+    if a.entity == "daily_allowance":
+        set_setting(s, DAILY_KEY, str(before["value"]))
+        return f"• Jatah makan harian kembali {rp(before['value'])}"
     if a.entity == "cycle_target":
         cycle = s.get(BudgetCycle, a.entity_id)
         if cycle is None:

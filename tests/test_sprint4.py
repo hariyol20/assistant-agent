@@ -119,7 +119,7 @@ def test_ringkasan_pagi_sekali_sehari(session_factory, talk, box):
     assert "☀️ Pagi! Jumat, 18 Des" in msg
     assert "Hari ini 2 tugas" in msg and "09.00 Meeting tim" in msg and "Laundry" in msg
     assert "Lusa" not in msg
-    assert "Jatah fleksibel hari ini: Rp" in msg and "(makan Rp" in msg
+    assert "Jatah makan hari ini: Rp50.000" in msg
     assert "Tagihan 3 hari ke depan" in msg and "Kos Rp1.550.000" in msg and "2 hari lagi" in msg
     # tick berikutnya / tick ganda: tidak dikirim ulang
     assert tick(session_factory, w(18, 5, 7), box) == []

@@ -88,7 +88,7 @@ def test_cocok_dengan_hitungan_bot(session_factory):
         for row in d.categories:
             assert row.spent == st.spent.get(names[row.name], 0)
             assert row.budget == st.budget.get(names[row.name], 0)
-    assert d.today.flex_allowance == st.flex_allowance
+    assert d.today.day_allowance == st.day_allowance == 50_000
     assert d.today.flex_left_cycle == st.flex_budget - st.flex_spent
 
 

@@ -549,9 +549,7 @@ def morning_text(s: Session, now: datetime, merged: list[OutboundQueue]) -> str:
     cycle = current_cycle(s)
     if cycle is not None:
         st = compute_status(s, cycle, today)
-        line = f"💸 Jatah fleksibel hari ini: {rp_round(st.flex_allowance)}"
-        if st.makan_id:
-            line += f" (makan {rp_round(st.allowance(st.makan_id))})"
+        line = f"🍚 Jatah makan hari ini: {rp(st.day_allowance)}"
         lines.append(line + f" · sisa {st.days.left} hari siklus")
         # Seminggu terakhir siklus: ingatkan bila tabungan belum mencapai batas minimal.
         if st.days.left <= 7 and saved_this_cycle(s, cycle) < cycle_target(cycle, "min"):
