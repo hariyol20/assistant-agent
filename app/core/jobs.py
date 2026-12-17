@@ -39,7 +39,10 @@ from app.finance.service import (
     compute_status,
     current_cycle,
     cycle_report,
+    cycle_target,
     debt_line,
+    saved_this_cycle,
+    saving_progress,
     get_setting,
     last_closed_cycle,
     setting_int,
@@ -550,6 +553,9 @@ def morning_text(s: Session, now: datetime, merged: list[OutboundQueue]) -> str:
         if st.makan_id:
             line += f" (makan {rp_round(st.allowance(st.makan_id))})"
         lines.append(line + f" · sisa {st.days.left} hari siklus")
+        # Seminggu terakhir siklus: ingatkan bila tabungan belum mencapai batas minimal.
+        if st.days.left <= 7 and saved_this_cycle(s, cycle) < cycle_target(cycle, "min"):
+            lines.append(f"⚠️ {saving_progress(s, cycle)}")
     else:
         lines.append("💸 Belum ada siklus berjalan, jadi jatah harian belum dihitung.")
     bills = []

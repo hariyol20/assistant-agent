@@ -99,7 +99,7 @@ def _money_card(d: FinanceData) -> str:
     note = f"Masuk {rp(income)}, terpakai {rp(out)}"
     note += f" · termasuk tabungan {rp(d.saving_spent)}" if d.saving_spent else " · tabungan belum disisihkan"
     extras = [("Pemasukan", rp(income)), ("Terpakai", rp(out)), ("Ditabung", rp(d.saving_spent))]
-    free = income - sum(p.budget for p in d.pos) - d.income_saved
+    free = income - (sum(p.budget for p in d.pos) - sum(d.moved.values())) - d.income_saved
     if free > 0:
         extras.append(("Belum masuk pos", rp(free)))
     label = "Uang saat ini" if d.is_current else "Sisa uang siklus ini"
@@ -119,13 +119,17 @@ def _pos_card(d: FinanceData, p: PosRow) -> str:
     share = 100 * p.spent / p.budget if p.budget else 100 if p.spent else 0
     if saving:
         balance = ("-" if d.saving_balance < 0 else "") + rp(abs(d.saving_balance))
-        note = f"Setoran bulan ini {rp(p.spent)} dari target {rp(p.budget)}"
+        lo, hi = d.saving_min, d.saving_ideal
+        status = "ideal tercapai" if p.spent >= hi else "aman" if p.spent >= lo else "belum mencapai minimal"
+        note = f"Setoran bulan ini {rp(p.spent)} · minimal {rp(lo)}, ideal {rp(hi)} · {status}"
         head = hero("Saldo tabungan", balance, note, share=share, over=d.saving_balance < 0, flat=True)
         if d.saving_balance < 0:
             head += empty('Punya tabungan sebelumnya? Isi lewat bot: "saldo tabungan awal 5jt".')
     else:
         left = p.budget - p.spent
         note = f"Terpakai {rp(p.spent)} dari {rp(p.budget)}"
+        if d.moved.get(p.id):
+            note += f" (termasuk {rp(d.moved[p.id])} dari tabungan)"
         head = hero("Sisa" if left >= 0 else "Lewat anggaran", rp(abs(left)), note, share=share, over=left < 0, flat=True)
     used = sorted([*p.rows, *d.saving_moves], key=lambda t: (t.day, t.id), reverse=True)[:5] if saving else p.rows
     rows = []

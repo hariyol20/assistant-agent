@@ -224,6 +224,6 @@ def test_siklus_lalu_memakai_snapshot_anggaran(talk):
     assert lines[0].startswith("📊 Siklus lalu (17 Des – 16 Jan): pengeluaran Rp1.250.000 dari anggaran")
     assert "1. Makan & Minum: Rp1.200.000 (96%) · anggaran Rp1.500.000 (80%)" in lines
     assert "2. Lain-lain: Rp50.000 (4%) · anggaran Rp679.000 (7%)" in lines
-    assert "💰 Tabungan Rp2.000.000 (target Rp2.000.000): ✅ tercapai" in lines
+    assert "💰 Tabungan Rp2.000.000 (target min Rp1.000.000, ideal Rp2.000.000): ✅ ideal tercapai" in lines
     # status siklus berjalan memakai snapshot siklus baru
     assert "Rp0 / Rp2.000.000" in talk("sisa jatah harian berapa?")

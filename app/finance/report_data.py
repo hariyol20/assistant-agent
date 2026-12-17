@@ -117,6 +117,7 @@ class FinanceData:
     loan_spent: int = 0  # dibayar pakai tabungan siklus ini
     income_saved: int = 0  # pemasukan tambahan yang langsung disetor ke tabungan
     saving_balance: int = 0  # saldo tabungan sepanjang waktu
+    moved: dict[int, int] = field(default_factory=dict)  # pos -> dipindah dari tabungan
     saving_moves: list[TxRow] = field(default_factory=list)  # pinjaman & bayar utang siklus ini
     debt: Debt | None = None  # utang ke tabungan (semua siklus)
     debt_due: date | None = None  # siklus berikutnya
@@ -299,7 +300,10 @@ def finance_data(s: Session, cycles: list[BudgetCycle], cycle: BudgetCycle, toda
         if budget.get(i, 0) or spent.get(i, 0)
     ]
     data.loan_spent = int(s.scalar(select(func.coalesce(func.sum(Transaction.amount), 0)).where(
-        Transaction.type == "loan", Transaction.deleted_at.is_(None), in_cycle)))
+        Transaction.type == "loan", Transaction.category_id.is_(None), Transaction.deleted_at.is_(None), in_cycle)))
+    data.moved = {cid: int(a) for cid, a in s.execute(select(Transaction.category_id, func.sum(Transaction.amount)).where(
+        Transaction.type == "loan", Transaction.category_id.is_not(None), Transaction.deleted_at.is_(None), in_cycle)
+        .group_by(Transaction.category_id))}
     data.income_saved = int(s.scalar(select(func.coalesce(func.sum(Transaction.amount), 0)).where(
         Transaction.type == "income", Transaction.extra_alloc == "tabung", Transaction.deleted_at.is_(None),
         in_cycle)))

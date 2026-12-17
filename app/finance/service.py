@@ -199,6 +199,8 @@ def _draft_line(d: Draft, show_date: bool) -> str:
         if d.category:
             label += f" → {d.category}"
         return f"• {d.description}: +{rp(d.amount or 0)} ({label}){when}"
+    if d.type == "loan" and d.category:
+        return f"• Pindah dari tabungan → {d.category}: {rp(d.amount or 0)} (jadi utang){when}"
     if d.type == "loan":
         return f"• {d.description}: {rp(d.amount or 0)} (pakai tabungan, jadi utang){when}"
     if d.type == "repay":
@@ -249,6 +251,8 @@ def commit_transactions(ctx: Ctx, drafts: list[Draft], start_cycle: bool = False
         if d.type == "income" and d.income_kind == "extra" and d.category:
             cat = cats.get(d.category)  # ke satu pos; Tabungan = disetor, targetnya tidak berubah
             alloc = None if cat is None else "tabung" if cat.kind == "saving" else "pos"
+        if d.type == "loan" and d.category:  # tabungan dipindah ke pos
+            cat = cats.get(d.category)
         if cat is not None:
             d.category = cat.name
         tx = Transaction(
@@ -271,12 +275,17 @@ def commit_transactions(ctx: Ctx, drafts: list[Draft], start_cycle: bool = False
     expenses = [tx for tx in created if tx.type == "expense"]
     if expenses:
         lines += _after_expense(ctx, expenses)
-    lines += _pos_income_lines(ctx, [tx for tx in created if tx.extra_alloc == "pos"])
+    lines += _pos_income_lines(ctx, [tx for tx in created
+                                     if tx.extra_alloc == "pos" or (tx.type == "loan" and tx.category_id)])
     if any(tx.type in ("loan", "repay") for tx in created):
         lines.append(debt_line(ctx) or "Utang ke tabungan sudah lunas 🎉")
     savers = {c.id for c in cats.values() if c.kind == "saving"}
     if any(tx.type in ("loan", "repay") or (tx.type == "expense" and tx.category_id in savers) for tx in created):
         lines.append(saving_line(ctx))
+    cycle = current_cycle(s)
+    if cycle is not None and any(tx.type == "expense" and tx.category_id in savers for tx in created):
+        s.flush()
+        lines.append(saving_progress(s, cycle))
     if extra_ids:
         set_pending(ctx, "extra_alloc", {"tx_ids": extra_ids})
         lines.append("Pemasukan tambahan ini masuk ke mana: tabungan atau jatah biasa?")
@@ -379,6 +388,17 @@ def set_saving_opening(ctx: Ctx, amount: int) -> str:
     return "\n".join([f"👍 Saldo awal tabungan (sebelum dicatat di bot): {rp(amount)}.", saving_line(ctx), UNDO_HINT])
 
 
+def move_from_saving(ctx: Ctx, amount: int, pos: str) -> str:
+    """"300rb @PINDAH @LAIN": anggaran pos itu naik siklus ini, saldo tabungan turun, dan jadi utang."""
+    s = ctx.session
+    cat = next((c for c in all_categories(s) if c.name == pos), None)
+    if cat is None or cat.kind == "saving":
+        return 'Mau dipindah ke pos mana? Makan, Kos, atau Lain-lain. Mis. "300rb @PINDAH @LAIN".'
+    if current_cycle(s) is None:
+        return "Belum ada siklus berjalan. Pindahan tabungan bisa dicatat setelah gaji masuk."
+    return propose_transactions(ctx, [Draft("loan", amount, f"Pindah ke {cat.name}", cat.name, ctx.today)])
+
+
 def debt_report(ctx: Ctx) -> str:
     """Jawaban "utang": sisa dan dipakai untuk apa."""
     from app.finance.debt import debt
@@ -470,7 +490,8 @@ def start_new_cycle(ctx: Ctx, start: date, income_amount: int) -> str:
         f"Jatah harian fleksibel: ~{rp_round(st.flex_budget / days.total)}/hari "
         f"(makan ~{rp_round(st.makan_budget / days.total)}/hari).",
         "Pos: " + _plan_text(s),
-        f"Tip: transfer tabungan {rp(saving)} dulu, lalu catat \"nabung {_short_jt(saving)}\".",
+        f"Tip: transfer tabungan {rp(saving)} dulu (minimal {rp(min(SAVING_MIN, saving))}), "
+        f"lalu catat \"nabung {_short_jt(saving)}\".",
     ]
     from app.finance.bills import bill_lines
 
@@ -484,9 +505,28 @@ def start_new_cycle(ctx: Ctx, start: date, income_amount: int) -> str:
     return "\n".join(lines)
 
 
+SAVING_MIN = 1_000_000  # batas ambang tabungan sebulan (keputusan pengguna 17 Des); idealnya anggaran pos (2 juta)
+
+
 def cycle_target(cycle: BudgetCycle, which: str) -> int:
-    value = cycle.savings_target_min if which == "min" else cycle.savings_target_ideal
-    return int(value if value is not None else 2_000_000)
+    ideal = cycle.savings_target_ideal
+    ideal = int(ideal if ideal is not None else 2_000_000)
+    return min(SAVING_MIN, ideal) if which == "min" else ideal
+
+
+def saved_this_cycle(s: Session, cycle: BudgetCycle) -> int:
+    """Setoran ke pos Tabungan di siklus itu."""
+    q = select(func.coalesce(func.sum(Transaction.amount), 0)).join(Category, Transaction.category_id == Category.id).where(
+        _live_expense(), Category.kind == "saving", Transaction.tx_date >= cycle.start_date)
+    if cycle.end_date is not None:
+        q = q.where(Transaction.tx_date <= cycle.end_date)
+    return int(s.scalar(q))
+
+
+def saving_progress(s: Session, cycle: BudgetCycle) -> str:
+    saved, lo, hi = saved_this_cycle(s, cycle), cycle_target(cycle, "min"), cycle_target(cycle, "ideal")
+    mark = "🌟 ideal tercapai" if saved >= hi else "✅ aman, di atas minimal" if saved >= lo else "⚠️ belum mencapai minimal"
+    return f"Setoran bulan ini {rp(saved)} (minimal {rp(lo)}, ideal {rp(hi)}): {mark}"
 
 
 def _plan_text(s: Session) -> str:
@@ -759,7 +799,9 @@ def pos_income(s: Session, cycle: BudgetCycle) -> dict[int, int]:
     """Pemasukan tambahan yang diarahkan ke satu pos ("dapet 200rb @MKNMM"): menambah anggaran pos itu
     HANYA di siklus tersebut. Dihitung dari transaksi, jadi undo/hapus langsung berlaku."""
     q = select(Transaction.category_id, func.sum(Transaction.amount)).where(
-        Transaction.type == "income", Transaction.extra_alloc == "pos", Transaction.deleted_at.is_(None),
+        # pemasukan ke pos ('pos') ATAU tabungan yang dipindah ke pos itu ('loan' berkategori)
+        ((Transaction.type == "income") & (Transaction.extra_alloc == "pos")) | (Transaction.type == "loan"),
+        Transaction.deleted_at.is_(None),
         Transaction.category_id.is_not(None), Transaction.tx_date >= cycle.start_date,
     )
     if cycle.end_date is not None:

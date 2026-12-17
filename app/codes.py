@@ -15,7 +15,8 @@ CODE_CATEGORIES = {
     "TBG": "Tabungan",
     "LAIN": "Lain-lain",
 }
-CODES = (TODO, LOAN, *CODE_CATEGORIES)
+MOVE = "PINDAH"  # tabungan dipindah ke satu pos: menambah anggaran pos itu dan jadi utang
+CODES = (TODO, LOAN, MOVE, *CODE_CATEGORIES)
 
 _CODE_RE = re.compile(r"(?<![A-Za-z_/@.])@(" + "|".join(CODES) + r")(?![\w@]|\.\w)", re.I)
 _ASK_RE = re.compile(r"^(?:apa\s+)?(?:daftar\s+|list\s+)?kode(?:\s*unik)?(?:nya)?(?:\s+apa(?:\s+(?:aja|saja))?)?[\s?!.]*$", re.I)
@@ -30,6 +31,7 @@ CODE_HELP = (
     "• @TBG — tabungan: \"nabung 2jt @TBG\"\n"
     "• @LAIN — lain-lain: \"parkir 2rb @LAIN\"\n"
     "• @PINJAM — dibayar pakai uang tabungan (jadi utang): \"denda motor 300rb @PINJAM\"\n"
+    "• @PINDAH — pindahkan tabungan ke satu pos (jadi utang): \"300rb @PINDAH @LAIN\"\n"
     "  Bayar utangnya: \"bayar utang 100rb\" atau \"lunasi utang\". Cek: \"utang\".\n"
     "• Pemasukan tambahan ke satu pos (siklus ini saja): \"dapet fee 200rb @MKNMM\"\n"
     "Tanpa kode juga bisa; bot menebak seperti biasa. Lupa kodenya? Ketik \"kode unik\"."

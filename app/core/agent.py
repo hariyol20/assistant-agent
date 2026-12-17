@@ -15,7 +15,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.codes import CODE_CATEGORIES, CODE_HELP, LOAN, TODO, asks_codes, code_category, split_coded, strip_codes, unknown_code
+from app.codes import CODE_CATEGORIES, CODE_HELP, LOAN, MOVE, TODO, asks_codes, code_category, split_coded, strip_codes, unknown_code
 from app.config import Settings
 from app.errors import log_error
 from app.finance.fmt import WIB, rp, tgl, today_wib
@@ -45,6 +45,7 @@ from app.finance.service import (
     Changes,
     debt_report,
     mark_as_loan,
+    move_from_saving,
     saving_report,
     set_saving_opening,
     set_saving_target,
@@ -104,6 +105,7 @@ HELP = (
     '• cek: "sisa jatah harian berapa?", "bulan ini paling banyak habis buat apa?"\n'
     '• anggaran/siklus: "anggaran lain-lain jadi 700rb", "gaji masuk 5.729.000"\n'
     '• tabungan bulan ini lebih sedikit: "target tabungan 1,5jt" (siklus ini saja)\n'
+    '• pindah dari tabungan ke pos (jadi utang): "300rb @PINDAH @LAIN"\n'
     '• saldo: "saldo tabungan", "saldo tabungan awal 5jt" (tabungan sebelum pakai bot)\n'
     '• tagihan kos: "bayar kos 1.550.000" (otomatis lunas), "kos udah dibayar belum?"\n'
     '• dashboard web: "dashboard" (tautan masuk), "keluar semua dashboard"\n'
@@ -645,6 +647,7 @@ def respond(
             or note_route(ctx, text)
             or attachment_route(ctx, text)
             or saving_route(ctx, strip_codes(text))
+            or move_route(ctx, text)
             or target_route(ctx, text)
             or debt_route(ctx, strip_codes(text))
             or code_route(ctx, text)
@@ -714,6 +717,36 @@ _DEBT_ASK_RE = re.compile(
 _TARGET_RE = re.compile(
     r"^(?:ubah\s+|ganti\s+|set\s+)?target\s+(?:tabungan|nabung)(?:\s+(?:bulan|siklus)\s+ini)?"
     r"(?:\s+(?:jadi|ke))?\s+(?P<amt>.+?)(?:\s+(?:aja|saja))?(?:\s+(?:bulan|siklus)\s+ini)?[\s.!]*$", re.I)
+
+
+_MOVE_RE = re.compile(
+    r"^(?:tolong\s+)?(?:pindah(?:kan|in)?|ambil(?:kan)?|tarik)\s+(?P<amt>.+?)\s+dari\s+tabungan"
+    r"(?:\s+(?:ke|buat|untuk)\s+(?:uang\s+|pos\s+|kategori\s+)?(?P<pos>.+?))?[\s.!]*$", re.I)
+_MOVE_CODE_RE = re.compile(r"(?<![A-Za-z_/@.])@" + MOVE + r"(?![\w@])", re.I)
+
+
+def move_route(ctx: Ctx, text: str) -> tuple[str, str] | None:
+    """Tabungan dipindah ke satu pos: "300rb @PINDAH @LAIN" atau "ambil 300rb dari tabungan buat makan"."""
+    plain = strip_codes(text)
+    pos = code_category(text)
+    if _MOVE_CODE_RE.search(text):
+        amounts = find_amounts(plain)
+        if len(amounts) != 1:
+            return "move_from_saving", 'Berapa yang dipindah? Mis. "300rb @PINDAH @LAIN".'
+        word = re.search(r"(?<!\w)(?:ke|buat|untuk)\s+(\S+(?:\s+(?:minum|lain))?)", plain, re.I)
+        pos = pos or (resolve_category_name(word.group(1)) if word else None) or DEFAULT_CATEGORY
+        return "move_from_saving", move_from_saving(ctx, amounts[0].value, pos)
+    m = _MOVE_RE.match(plain)
+    if m is None:
+        return None
+    amounts = find_amounts(m.group("amt"))
+    if len(amounts) != 1 or m.group("amt").strip() != amounts[0].text.strip():
+        return None
+    target = m.group("pos")
+    pos = pos or (resolve_category_name(target) if target else DEFAULT_CATEGORY)
+    if pos is None:
+        return None
+    return "move_from_saving", move_from_saving(ctx, amounts[0].value, pos)
 
 
 _OPENING_RE = re.compile(

@@ -20,7 +20,7 @@ def test_pinjam_mengurangi_saldo_bayar_menambah(session_factory, talk):
     with session_factory() as s:
         html = finance.render(finance.load(s, talk.now + timedelta(minutes=1)))
     assert "Saldo tabungan" in html and "Rp1.800.000" in html
-    assert "Setoran bulan ini Rp2.000.000 dari target Rp2.000.000" in html
+    assert "Setoran bulan ini Rp2.000.000 · minimal Rp1.000.000, ideal Rp2.000.000 · ideal tercapai" in html
     assert "-Rp300.000" in html and "+Rp100.000" in html
     talk("undo")
     talk("undo")

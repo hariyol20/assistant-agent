@@ -763,6 +763,14 @@ karakter deskripsi yang dilihat. Perbaikan di `app/jobs/score.py`:
   memuat saldo. Kartu Tabungan di Keuangan: angka utama = saldo, catatan "Setoran bulan ini X dari target Y", daftar keluar-masuk.
 - Tes: `tests/test_saving_balance.py`.
 
+## 11z. Pindah tabungan ke pos dan batas minimal tabungan (17 Des 2026; tanpa migrasi)
+- "300rb @PINDAH @LAIN" (tanpa pos = Lain-lain) atau "ambil 300rb dari tabungan buat makan": transaksi `loan` BERKATEGORI pos.
+  Anggaran pos naik siklus itu saja, saldo tabungan turun, masuk utang. "Uang saat ini" tidak berubah (hanya pindah tempat).
+  Pindahan ke pos yang sudah lewat anggaran menutup kelebihannya (tidak jadi utang dobel).
+- Tabungan sebulan: bebas, batas ambang 1.000.000 (`SAVING_MIN`), ideal = anggaran pos (2.000.000). `cycle_target('min')`
+  = min(1 juta, ideal) untuk semua siklus. Balasan setor, kartu Keuangan, rekap, dan ringkasan pagi 7 hari terakhir siklus
+  (bila di bawah minimal) menampilkannya. Tes: `tests/test_move_saving.py`.
+
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
 - Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python

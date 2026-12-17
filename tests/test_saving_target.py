@@ -25,7 +25,7 @@ def test_target_turun_selisih_ke_lain_lain_dan_bisa_undo(session_factory, talk):
     talk("nabung 1,5jt")
     with session_factory() as s:
         html = finance.render(finance.load(s, talk.now + timedelta(minutes=1)))
-    assert "target tercapai" in html
+    assert "ideal tercapai" in html
     talk("undo")
     talk("undo")
     target, snap = state(session_factory)
