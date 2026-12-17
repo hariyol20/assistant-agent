@@ -343,12 +343,12 @@ def debt_line(ctx: Ctx) -> str | None:
         return f"🪣 Utang ke tabungan: {rp(d.remaining)}."
     day = setting_int(ctx.session, "expected_cycle_day", 17)
     next_start = cycle_days(cycle.start_date, ctx.today, day).next_start
-    parts = []
-    if d.overdue:
-        parts.append(f"{rp(d.overdue)} dari siklus lalu, bayar siklus ini")
-    if d.upcoming:
-        parts.append(f"{rp(d.upcoming)} bayar di siklus mulai {tgl(next_start, False)}")
-    return f"🪣 Utang ke tabungan: {rp(d.remaining)} ({'; '.join(parts)})."
+    later = f"siklus mulai {tgl(next_start, False)}"
+    if d.overdue and d.upcoming:
+        when = f"{rp(d.overdue)} dari siklus lalu, bayar siklus ini; {rp(d.upcoming)} bayar di {later}"
+    else:
+        when = "dari siklus lalu, bayar siklus ini" if d.overdue else f"dibayar di {later}"
+    return f"🪣 Utang ke tabungan: {rp(d.remaining)} ({when})."
 
 
 def _signed_rp(amount: int) -> str:
@@ -664,6 +664,8 @@ def budget_status(ctx: Ctx, category: str | None = None) -> str:
         lines.append(f"⚠️ Sudah lewat perkiraan siklus baru ({tgl(d.next_start)}). Gaji sudah masuk?")
 
     cat = resolve_category(s, category) if category else None
+    if cat is not None and cat.kind == "saving":  # tabungan bukan "terpakai": jawab saldo dan setoran
+        return f"{saving_report(ctx)}\n{saving_progress(s, cycle)}"
     if cat is not None:
         b, sp = st.budget.get(cat.id, 0), st.spent.get(cat.id, 0)
         lines.append(f"{cat.name}: terpakai {rp(sp)} dari {rp(b)} ({pct(sp, b)}), sisa {_left_text(b - sp)}")

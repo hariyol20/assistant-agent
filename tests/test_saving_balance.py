@@ -59,3 +59,27 @@ def test_pemasukan_dijawab_tabungan_ikut_saldo(session_factory, talk):
     start(talk)
     talk("dapet fee 200rb")
     assert "Saldo tabungan: Rp200.000" in talk("tabungan")
+
+
+def test_berbagai_cara_bertanya_jumlah_tabungan(session_factory, talk):
+    start(talk)
+    talk("nabung 2jt")
+    for question in ["jumlah tabungan jadi berapa", "tabunganku berapa?", "tabungan saya sekarang berapa",
+                     "berapa total tabunganku", "cek saldo tabungan"]:
+        reply = talk(question)
+        assert "Saldo tabungan: Rp2.000.000" in reply, question
+        assert "terpakai" not in reply, question
+
+
+def test_status_anggaran_tabungan_lewat_llm_tidak_bilang_terpakai(session_factory, talk_llm, fake_llm):
+    start(talk_llm)
+    talk_llm("nabung 2jt @TBG")
+    fake_llm.push_calls(("get_budget_status", {"category": "Tabungan"}))
+    reply = talk_llm("gimana tabungan bulan ini")
+    assert "Saldo tabungan" in reply and "ideal tercapai" in reply and "terpakai" not in reply
+
+
+def test_pesan_utang_tidak_mengulang_angka(session_factory, talk):
+    start(talk)
+    reply = talk("350rb @PINDAH @LAIN")
+    assert "Utang ke tabungan: Rp350.000 (dibayar di siklus mulai 17 Jan)." in reply

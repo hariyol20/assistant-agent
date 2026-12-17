@@ -751,8 +751,12 @@ def move_route(ctx: Ctx, text: str) -> tuple[str, str] | None:
 
 _OPENING_RE = re.compile(
     r"^(?:set\s+)?saldo\s+(?:awal\s+tabungan|tabungan\s+awal)(?:\s+(?:jadi|=))?\s+(?P<amt>.+?)[\s.!]*$", re.I)
-_BALANCE_RE = re.compile(
-    r"^(?:cek\s+|lihat\s+)?saldo\s+tabungan(?:\s+(?:saya|aku|ku|berapa|sekarang))*[\s?.!]*$", re.I)
+_BALANCE_RE = re.compile(  # "saldo tabungan", "jumlah tabungan jadi berapa", "tabunganku berapa"
+    r"^(?:cek\s+|lihat\s+)?(?:"
+    r"(?:saldo|jumlah|total|uang)\s+tabungan(?:ku)?(?:\s+(?:saya|aku|ku|berapa|sekarang|jadi))*"
+    r"|tabungan(?:ku)?(?:\s+(?:saya|aku|ku|sekarang|jadi))*\s+berapa(?:\s+sekarang)?"
+    r"|berapa\s+(?:saldo\s+|jumlah\s+|total\s+|uang\s+)?tabungan(?:ku)?(?:\s+(?:saya|aku|ku|sekarang))*"
+    r")[\s?.!]*$", re.I)
 
 
 def saving_route(ctx: Ctx, text: str) -> tuple[str, str] | None:
