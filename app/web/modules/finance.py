@@ -118,16 +118,21 @@ def _pos_card(d: FinanceData, p: PosRow) -> str:
     saving = p.kind == "saving"
     share = 100 * p.spent / p.budget if p.budget else 100 if p.spent else 0
     if saving:
-        head = hero("Terkumpul", rp(p.spent), f"target {rp(p.budget)}", share=share, flat=True)
+        balance = ("-" if d.saving_balance < 0 else "") + rp(abs(d.saving_balance))
+        note = f"Setoran bulan ini {rp(p.spent)} dari target {rp(p.budget)}"
+        head = hero("Saldo tabungan", balance, note, share=share, over=d.saving_balance < 0, flat=True)
+        if d.saving_balance < 0:
+            head += empty('Punya tabungan sebelumnya? Isi lewat bot: "saldo tabungan awal 5jt".')
     else:
         left = p.budget - p.spent
         note = f"Terpakai {rp(p.spent)} dari {rp(p.budget)}"
         head = hero("Sisa" if left >= 0 else "Lewat anggaran", rp(abs(left)), note, share=share, over=left < 0, flat=True)
-    rows = [
-        item(escape(t.description), tgl(t.day, False),
-             trail_html=f'<span class="amount{" in" if saving else ""}">{"+" if saving else "-"}{rp(t.amount)}</span>')
-        for t in p.rows
-    ]
+    used = sorted([*p.rows, *d.saving_moves], key=lambda t: (t.day, t.id), reverse=True)[:5] if saving else p.rows
+    rows = []
+    for t in used:
+        plus = saving and t.type != "loan"  # Tabungan: setoran & bayar utang menambah, pinjaman mengurangi
+        rows.append(item(escape(t.description), tgl(t.day, False),
+                         trail_html=f'<span class="amount{" in" if plus else ""}">{"+" if plus else "-"}{rp(t.amount)}</span>'))
     body = head + (item_list(rows) if rows else empty("Belum ada tabungan." if saving else "Belum ada pemakaian."))
     if p.count > len(p.rows):
         body += more(link(TX_PATH, kategori=p.id, dari=d.start, sampai=d.through, jenis="expense"),

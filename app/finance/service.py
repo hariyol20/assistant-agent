@@ -274,6 +274,9 @@ def commit_transactions(ctx: Ctx, drafts: list[Draft], start_cycle: bool = False
     lines += _pos_income_lines(ctx, [tx for tx in created if tx.extra_alloc == "pos"])
     if any(tx.type in ("loan", "repay") for tx in created):
         lines.append(debt_line(ctx) or "Utang ke tabungan sudah lunas 🎉")
+    savers = {c.id for c in cats.values() if c.kind == "saving"}
+    if any(tx.type in ("loan", "repay") or (tx.type == "expense" and tx.category_id in savers) for tx in created):
+        lines.append(saving_line(ctx))
     if extra_ids:
         set_pending(ctx, "extra_alloc", {"tx_ids": extra_ids})
         lines.append("Pemasukan tambahan ini masuk ke mana: tabungan atau jatah biasa?")
@@ -339,6 +342,43 @@ def debt_line(ctx: Ctx) -> str | None:
     return f"🪣 Utang ke tabungan: {rp(d.remaining)} ({'; '.join(parts)})."
 
 
+def _signed_rp(amount: int) -> str:
+    return ("-" if amount < 0 else "") + rp(abs(amount))
+
+
+def saving_line(ctx: Ctx) -> str:
+    from app.finance.debt import saving_balance
+
+    ctx.session.flush()
+    return f"💰 Saldo tabungan: {_signed_rp(saving_balance(ctx.session).total)}."
+
+
+def saving_report(ctx: Ctx) -> str:
+    """Jawaban "saldo tabungan": rinciannya."""
+    from app.finance.debt import saving_balance
+
+    b = saving_balance(ctx.session)
+    lines = [f"💰 Saldo tabungan: {_signed_rp(b.total)}", f"• Saldo awal: {rp(b.opening)}",
+             f"• Disetor: +{rp(b.deposits + b.extra)}"]
+    if b.borrowed:
+        lines.append(f"• Dipinjam (termasuk Lain-lain lewat anggaran): -{rp(b.borrowed)}")
+    if b.repaid:
+        lines.append(f"• Utang dibayar: +{rp(b.repaid)}")
+    if not b.opening:
+        lines.append('Sudah punya tabungan sebelumnya? Isi: "saldo tabungan awal 5jt".')
+    return "\n".join(lines)
+
+
+def set_saving_opening(ctx: Ctx, amount: int) -> str:
+    from app.finance.debt import OPENING_KEY
+
+    s = ctx.session
+    old = setting_int(s, OPENING_KEY, 0)
+    set_setting(s, OPENING_KEY, str(amount))
+    log_action(ctx, "saving_opening", None, "update", {"value": old}, {"value": amount})
+    return "\n".join([f"👍 Saldo awal tabungan (sebelum dicatat di bot): {rp(amount)}.", saving_line(ctx), UNDO_HINT])
+
+
 def debt_report(ctx: Ctx) -> str:
     """Jawaban "utang": sisa dan dipakai untuk apa."""
     from app.finance.debt import debt
@@ -366,7 +406,7 @@ def mark_as_loan(ctx: Ctx, target: str) -> str:
     s.flush()
     log_action(ctx, "transaction", tx.id, "update", before, tx_snapshot(tx))
     return "\n".join([f"✏️ {tx.description} {rp(int(tx.amount))} sekarang dibayar pakai tabungan.",
-                      debt_line(ctx) or "", UNDO_HINT])
+                      debt_line(ctx) or "", saving_line(ctx), UNDO_HINT])
 
 
 def _saving_cover_text(st: "Status") -> str:
@@ -1014,7 +1054,8 @@ def set_extra_alloc(ctx: Ctx, tx_ids: list[int], alloc: str) -> str:
         tx.extra_alloc = alloc
         ctx.session.flush()
         log_action(ctx, "transaction", tx.id, "update", before, tx_snapshot(tx))
-    return f"👍 Pemasukan tambahan masuk ke {label}.\n{UNDO_HINT}"
+    extra = "\n" + saving_line(ctx) if alloc == "saving" else ""
+    return f"👍 Pemasukan tambahan masuk ke {label}.{extra}\n{UNDO_HINT}"
 
 
 # --- undo -------------------------------------------------------------------------
@@ -1061,6 +1102,11 @@ def _revert(s: Session, a: ActionLog, now: datetime) -> str | None:
         from app.jobs.service import revert_job  # impor lambat: jobs.service memakai modul ini
 
         return revert_job(s, a)
+    if a.entity == "saving_opening":
+        from app.finance.debt import OPENING_KEY
+
+        set_setting(s, OPENING_KEY, str(before["value"]))
+        return f"• Saldo awal tabungan kembali {rp(before['value'])}"
     if a.entity == "cycle_target":
         cycle = s.get(BudgetCycle, a.entity_id)
         if cycle is None:

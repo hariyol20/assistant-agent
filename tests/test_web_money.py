@@ -29,7 +29,7 @@ def test_uang_saat_ini_dan_empat_pos_berurutan(session_factory, talk):
     makan, kos, tabungan, lain = view.data.pos[:4]
     assert (makan.spent, makan.budget, [t.description for t in makan.rows]) == (10_000, 1_500_000, ["Bubur ayam"])
     assert kos.spent == 0 and tabungan.spent == 500_000 and lain.spent == 2_000
-    assert "Belum ada pemakaian." in html and "Terkumpul" in html and "Rp1.490.000" in html
+    assert "Belum ada pemakaian." in html and "Saldo tabungan" in html and "Rp1.490.000" in html
     assert "Belum masuk pos" in html  # gaji 5.730.000, jumlah pos 5.729.000
 
 

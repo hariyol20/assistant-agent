@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.finance.bills import bill_lines
 from app.finance.cycle import cycle_days
-from app.finance.debt import Debt, debt, next_due
+from app.finance.debt import Debt, debt, next_due, saving_balance
 from app.finance.service import all_categories, compute_status, cycle_target, pos_income, setting_int
 from app.models import BudgetCycle, Category, CycleBudget, Transaction
 
@@ -116,6 +116,8 @@ class FinanceData:
     pos: list[PosRow] = field(default_factory=list)
     loan_spent: int = 0  # dibayar pakai tabungan siklus ini
     income_saved: int = 0  # pemasukan tambahan yang langsung disetor ke tabungan
+    saving_balance: int = 0  # saldo tabungan sepanjang waktu
+    saving_moves: list[TxRow] = field(default_factory=list)  # pinjaman & bayar utang siklus ini
     debt: Debt | None = None  # utang ke tabungan (semua siklus)
     debt_due: date | None = None  # siklus berikutnya
 
@@ -302,6 +304,11 @@ def finance_data(s: Session, cycles: list[BudgetCycle], cycle: BudgetCycle, toda
         Transaction.type == "income", Transaction.extra_alloc == "tabung", Transaction.deleted_at.is_(None),
         in_cycle)))
     data.debt, data.debt_due = debt(s), next_due(s, today)
+    data.saving_balance = saving_balance(s).total
+    data.saving_moves = tx_rows(base.where(Transaction.type.in_(("loan", "repay"))))
+    data.saving_moves += [TxRow(0, e.day, "loan", "-", e.description, e.amount) for e in data.debt.entries
+                          if e.description.endswith("lewat anggaran") and cycle.start_date <= e.day
+                          and (cycle.end_date is None or e.day <= cycle.end_date)]
     return data
 
 

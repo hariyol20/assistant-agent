@@ -756,6 +756,13 @@ karakter deskripsi yang dilihat. Perbaikan di `app/jobs/score.py`:
 - "anggaran tabungan jadi X" (permanen) kini juga menggeser target siklus berjalan (dulu target tetap 2 juta).
 - Menabung berapa saja tetap bisa dicatat kapan pun. Tes: `tests/test_saving_target.py`.
 
+## 11y. Saldo tabungan (17 Des 2026; tanpa migrasi)
+- Saldo = saldo awal + semua setoran pos Tabungan + pemasukan yang dijawab "tabungan" - (pinjaman + Lain-lain lewat anggaran)
+  + utang dibayar (`finance.debt.saving_balance`). Bisa minus bila pinjaman melebihi yang tercatat.
+- "saldo tabungan" (rincian), "saldo tabungan awal 5jt" (settings `saving_opening`, bisa di-undo). Balasan setor/pinjam/bayar
+  memuat saldo. Kartu Tabungan di Keuangan: angka utama = saldo, catatan "Setoran bulan ini X dari target Y", daftar keluar-masuk.
+- Tes: `tests/test_saving_balance.py`.
+
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
 - Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python

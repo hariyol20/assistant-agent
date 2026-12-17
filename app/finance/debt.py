@@ -90,3 +90,31 @@ def debt(s: Session) -> Debt:
     overdue = sum(e.remaining for e in entries if not e.current_cycle)
     upcoming = sum(e.remaining for e in entries if e.current_cycle)
     return Debt(entries, repaid, overdue + upcoming, overdue, upcoming)
+
+
+OPENING_KEY = "saving_opening"  # tabungan yang sudah ada sebelum memakai bot
+
+
+@dataclass
+class SavingBalance:
+    opening: int
+    deposits: int  # semua setoran ke pos Tabungan
+    extra: int  # pemasukan tambahan yang dijawab "tabungan"
+    borrowed: int  # pinjaman + kelebihan Lain-lain
+    repaid: int
+
+    @property
+    def total(self) -> int:
+        return self.opening + self.deposits + self.extra - self.borrowed + self.repaid
+
+
+def saving_balance(s: Session) -> SavingBalance:
+    """Saldo tabungan sepanjang waktu: berkurang saat dipinjam, naik lagi saat utang dibayar."""
+    saving = select(Category.id).where(Category.kind == "saving")
+    owed = debt(s)
+    return SavingBalance(
+        opening=setting_int(s, OPENING_KEY, 0),
+        deposits=_total(s, Transaction.type == "expense", Transaction.category_id.in_(saving)),
+        extra=_total(s, Transaction.type == "income", Transaction.extra_alloc == "saving"),
+        borrowed=sum(e.amount for e in owed.entries), repaid=owed.repaid,
+    )
