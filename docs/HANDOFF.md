@@ -749,6 +749,13 @@ karakter deskripsi yang dilihat. Perbaikan di `app/jobs/score.py`:
   "gaji/gajian" tetap jalur gaji; "bayar kos bulanan @KOSAN" tetap pengeluaran. Tanpa kode, perilaku lama.
 - Tes: `tests/test_pos_income.py`.
 
+## 11x. Target tabungan bisa diubah per siklus (17 Des 2026; tanpa migrasi)
+- Keputusan pengguna: tabungan tidak selalu 2 juta. "target tabungan 1,5jt" (opsional "@MKNMM" dst.) mengubah target dan anggaran
+  Tabungan HANYA siklus berjalan; selisihnya pindah ke / diambil dari satu pos (bawaan Lain-lain), tidak boleh membuat pos minus.
+  Siklus berikutnya kembali ke anggaran bulanan (2.000.000). Bisa di-undo (`action_log` entity `cycle_target`).
+- "anggaran tabungan jadi X" (permanen) kini juga menggeser target siklus berjalan (dulu target tetap 2 juta).
+- Menabung berapa saja tetap bisa dicatat kapan pun. Tes: `tests/test_saving_target.py`.
+
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
 - Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python

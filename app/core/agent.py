@@ -15,7 +15,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.codes import CODE_CATEGORIES, CODE_HELP, LOAN, TODO, asks_codes, split_coded, strip_codes, unknown_code
+from app.codes import CODE_CATEGORIES, CODE_HELP, LOAN, TODO, asks_codes, code_category, split_coded, strip_codes, unknown_code
 from app.config import Settings
 from app.errors import log_error
 from app.finance.fmt import WIB, rp, tgl, today_wib
@@ -45,6 +45,7 @@ from app.finance.service import (
     Changes,
     debt_report,
     mark_as_loan,
+    set_saving_target,
     Ctx,
     Draft,
     budget_status,
@@ -100,6 +101,7 @@ HELP = (
     '• kode unik (opsional): akhiri dengan @TODO, @KOSAN, @MKNMM, @TBG, atau @LAIN; ketik "kode unik"\n'
     '• cek: "sisa jatah harian berapa?", "bulan ini paling banyak habis buat apa?"\n'
     '• anggaran/siklus: "anggaran lain-lain jadi 700rb", "gaji masuk 5.729.000"\n'
+    '• tabungan bulan ini lebih sedikit: "target tabungan 1,5jt" (siklus ini saja)\n'
     '• tagihan kos: "bayar kos 1.550.000" (otomatis lunas), "kos udah dibayar belum?"\n'
     '• dashboard web: "dashboard" (tautan masuk), "keluar semua dashboard"\n'
     '• ekspor: "ekspor csv","ekspor csv siklus lalu", "ekspor csv semua", "ekspor csv termasuk dihapus", '
@@ -639,6 +641,7 @@ def respond(
             web_commands.route(ctx, text, settings)
             or note_route(ctx, text)
             or attachment_route(ctx, text)
+            or target_route(ctx, text)
             or debt_route(ctx, strip_codes(text))
             or code_route(ctx, text)
             or category_fix_route(ctx, strip_codes(text))
@@ -702,6 +705,23 @@ _REPAY_RE = re.compile(
 _DEBT_ASK_RE = re.compile(
     r"^(?:cek\s+|lihat\s+)?(?:utang|hutang)(?:\s+(?:ku|aku|saya))?(?:\s+(?:ke\s+)?tabungan)?(?:\s+berapa)?[\s?.!]*$",
     re.I)
+
+
+_TARGET_RE = re.compile(
+    r"^(?:ubah\s+|ganti\s+|set\s+)?target\s+(?:tabungan|nabung)(?:\s+(?:bulan|siklus)\s+ini)?"
+    r"(?:\s+(?:jadi|ke))?\s+(?P<amt>.+?)(?:\s+(?:aja|saja))?(?:\s+(?:bulan|siklus)\s+ini)?[\s.!]*$", re.I)
+
+
+def target_route(ctx: Ctx, text: str) -> tuple[str, str] | None:
+    """"target tabungan 1,5jt" (opsional "@MKNMM" = ke pos mana selisihnya): siklus ini saja, tanpa LLM."""
+    plain = strip_codes(text)
+    m = _TARGET_RE.match(plain)
+    if m is None:
+        return None
+    amounts = find_amounts(m.group("amt"))
+    if len(amounts) != 1 or m.group("amt").strip() != amounts[0].text.strip():
+        return None
+    return "set_saving_target", set_saving_target(ctx, amounts[0].value, code_category(text))
 
 
 def debt_route(ctx: Ctx, text: str) -> tuple[str, str] | None:

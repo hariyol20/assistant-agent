@@ -919,6 +919,8 @@ def set_budget(ctx: Ctx, category: str, amount: int) -> str:
             log_action(ctx, "cycle_budget", None, "update", {**key, "amount": int(cb.amount)},
                        {**key, "amount": amount})
             cb.amount = amount
+        if cat.kind == "saving":
+            _set_cycle_target(ctx, cycle, amount)
     s.flush()
     total = int(s.scalar(select(func.sum(Category.monthly_budget))) or 0)
     base_income = setting_int(s, "base_income", 5_729_000)
@@ -929,6 +931,60 @@ def set_budget(ctx: Ctx, category: str, amount: int) -> str:
         note += f" ⚠️ lebih {rp(total - base_income)}"
     lines += [note, UNDO_HINT]
     return "\n".join(lines)
+
+
+def _set_cycle_budget(ctx: Ctx, cycle: BudgetCycle, cat: Category, amount: int) -> None:
+    """Ubah anggaran pos untuk siklus itu saja (anggaran bulanan kategori tidak disentuh), bisa di-undo."""
+    s = ctx.session
+    cb = s.get(CycleBudget, (cycle.id, cat.id))
+    key = {"cycle_id": cycle.id, "category_id": cat.id}
+    if cb is None:
+        s.add(CycleBudget(cycle_id=cycle.id, category_id=cat.id, amount=amount))
+        log_action(ctx, "cycle_budget", None, "create", None, {**key, "amount": amount})
+        return
+    log_action(ctx, "cycle_budget", None, "update", {**key, "amount": int(cb.amount)}, {**key, "amount": amount})
+    cb.amount = amount
+
+
+def _set_cycle_target(ctx: Ctx, cycle: BudgetCycle, amount: int) -> None:
+    before = {"min": cycle_target(cycle, "min"), "ideal": cycle_target(cycle, "ideal")}
+    cycle.savings_target_min = cycle.savings_target_ideal = amount
+    log_action(ctx, "cycle_target", cycle.id, "update", before, {"min": amount, "ideal": amount})
+
+
+def set_saving_target(ctx: Ctx, amount: int, pos: str | None = None) -> str:
+    """"target tabungan 1,5jt": berlaku siklus ini saja. Selisihnya pindah ke (atau diambil dari) satu pos,
+    bawaan Lain-lain, supaya jumlah semua pos tetap sama."""
+    s = ctx.session
+    cycle = current_cycle(s)
+    if cycle is None:
+        return "Belum ada siklus berjalan. Target tabungan bisa diubah setelah gaji dicatat."
+    cats = {c.name: c for c in all_categories(s)}
+    saving = next(c for c in cats.values() if c.kind == "saving")
+    other = cats.get(pos or "") or cats[LAIN]
+    if other.id == saving.id:
+        other = cats[LAIN]
+    snap = {cb.category_id: int(cb.amount) for cb in s.scalars(
+        select(CycleBudget).where(CycleBudget.cycle_id == cycle.id))}
+    old = cycle_target(cycle, "ideal")
+    moved = old - amount
+    if moved == 0:
+        return f"Target tabungan siklus ini memang sudah {rp(amount)}."
+    new_other = snap.get(other.id, 0) + moved
+    if new_other < 0:
+        return (f"Nggak bisa: {other.name} siklus ini cuma {rp(snap.get(other.id, 0))}, "
+                f"kurang untuk menambah target {rp(-moved)}.")
+    _set_cycle_target(ctx, cycle, amount)
+    _set_cycle_budget(ctx, cycle, saving, amount)
+    _set_cycle_budget(ctx, cycle, other, new_other)
+    s.flush()
+    verb = "pindah ke" if moved > 0 else "diambil dari"
+    return "\n".join([
+        f"🎯 Target tabungan siklus ini: {rp(old)} → {rp(amount)}.",
+        f"{rp(abs(moved))} {verb} {other.name} (sekarang {rp(new_other)}).",
+        f"Siklus berikutnya kembali {rp(int(saving.monthly_budget))}.",
+        UNDO_HINT,
+    ])
 
 
 # --- pemasukan tambahan -----------------------------------------------------------
@@ -1005,6 +1061,12 @@ def _revert(s: Session, a: ActionLog, now: datetime) -> str | None:
         from app.jobs.service import revert_job  # impor lambat: jobs.service memakai modul ini
 
         return revert_job(s, a)
+    if a.entity == "cycle_target":
+        cycle = s.get(BudgetCycle, a.entity_id)
+        if cycle is None:
+            return None
+        cycle.savings_target_min, cycle.savings_target_ideal = before["min"], before["ideal"]
+        return f"• Target tabungan kembali {rp(before['ideal'])}"
     if a.entity == "transaction":
         tx = s.get(Transaction, a.entity_id)
         if tx is None:
