@@ -741,6 +741,14 @@ karakter deskripsi yang dilihat. Perbaikan di `app/jobs/score.py`:
   Kartu pos Tabungan tetap hanya setoran siklus itu. Laporan siklus dan "bulan ini habis buat apa" belum memuat pinjaman.
 - `app/finance/debt.py`, `agent.debt_route`, tes `tests/test_debt.py`.
 
+## 11w. Pemasukan tambahan langsung ke satu pos (17 Des 2026; tanpa migrasi)
+- "dapet fee 200rb @MKNMM" (juga @LAIN, @KOSAN): pemasukan `extra` dengan `category_id` pos dan `extra_alloc='pos'`; anggaran
+  pos itu naik HANYA di siklus tsb (`service.pos_income`, dipakai status, snapshot, dashboard, dan hitungan utang). Tidak ditanya
+  "masuk ke mana". `@TBG`: `extra_alloc='tabung'` + setoran otomatis ke Tabungan, target tidak berubah.
+- Dikenali hanya bila kalimat diawali dapet/dapat/terima/fee/honor/bonus/thr/pemasukan/uang masuk/uang tambahan/tambah uang|jatah;
+  "gaji/gajian" tetap jalur gaji; "bayar kos bulanan @KOSAN" tetap pengeluaran. Tanpa kode, perilaku lama.
+- Tes: `tests/test_pos_income.py`.
+
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
 - Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python

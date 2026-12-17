@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.finance.cycle import cycle_days
 from app.finance.parsing import DEFAULT_CATEGORY
-from app.finance.service import setting_int
+from app.finance.service import pos_income, setting_int
 from app.models import BudgetCycle, Category, CycleBudget, Transaction
 
 
@@ -63,6 +63,7 @@ def debt(s: Session) -> Debt:
             CycleBudget.cycle_id == c.id, CycleBudget.category_id == lain))
         if budget is None:
             continue
+        budget = int(budget) + pos_income(s, c).get(lain, 0)
         within = [Transaction.tx_date >= c.start_date]
         if c.end_date is not None:
             within.append(Transaction.tx_date <= c.end_date)

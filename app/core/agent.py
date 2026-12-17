@@ -690,6 +690,12 @@ def category_fix_route(ctx: Ctx, text: str) -> tuple[str, str] | None:
     return "edit_transaction", edit_transaction(ctx, target, Changes(category=resolve_category_name(word)))
 
 
+# Pemasukan berkode harus jelas dari awal kalimat: "bayar kos bulanan @KOSAN" tetap pengeluaran.
+_CODED_INCOME_RE = re.compile(
+    r"^(?:\+|(?:aku\s+|saya\s+)?(?:dapet|dapat|terima|diterima|dikasih|fee|honor|bonus|thr|pemasukan|transferan|"
+    r"uang\s+(?:masuk|tambahan)|tambah(?:kan|in)?\s+(?:ke\s+)?(?:uang|jatah|anggaran))(?!\w))", re.I)
+_SALARY_RE = re.compile(r"(?<!\w)(gaji|gajian)(?!\w)", re.I)
+
 _REPAY_RE = re.compile(
     r"^(?P<verb>bayar|lunasi|cicil|balikin|kembalikan)\s+(?:utang|hutang)(?:\s+(?:ke\s+)?tabungan)?"
     r"(?:\s+(?P<rest>.+?))?[\s.!]*$", re.I)
@@ -735,8 +741,8 @@ def code_route(ctx: Ctx, text: str) -> tuple[str, str] | None:
     parts = split_coded(text, lambda t: bool(find_amounts(t)))
     if not parts:
         return None
-    if any(code != TODO and looks_like_income(seg) for seg, code in parts):
-        return None
+    if any(code != TODO and _SALARY_RE.search(seg) for seg, code in parts):
+        return None  # gaji: jalur biasa (menawarkan siklus baru)
     today = ctx.today
     replies: list[str] = []
     intents: list[str] = []
@@ -761,7 +767,13 @@ def code_route(ctx: Ctx, text: str) -> tuple[str, str] | None:
             replies.append(f'"{seg}" nominalnya berapa? Contoh: "{seg.lower()} 10rb @{code}".')
             intents.append("add_transactions")
             continue
+        income = category is not None and _CODED_INCOME_RE.match(seg) is not None
         for it in parse_items(seg, today):
+            if income:
+                drafts.append(Draft("income", it.amount, it.description, category, it.tx_date, "extra"))
+                if code == "TBG":  # masuk tabungan = sekalian disetor
+                    drafts.append(Draft("expense", it.amount, f"Setor: {it.description}", category, it.tx_date))
+                continue
             if code == LOAN:
                 drafts.append(Draft("loan", it.amount, it.description, None, it.tx_date))
                 continue

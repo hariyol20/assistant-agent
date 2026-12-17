@@ -99,7 +99,7 @@ def _money_card(d: FinanceData) -> str:
     note = f"Masuk {rp(income)}, terpakai {rp(out)}"
     note += f" · termasuk tabungan {rp(d.saving_spent)}" if d.saving_spent else " · tabungan belum disisihkan"
     extras = [("Pemasukan", rp(income)), ("Terpakai", rp(out)), ("Ditabung", rp(d.saving_spent))]
-    free = income - sum(p.budget for p in d.pos)
+    free = income - sum(p.budget for p in d.pos) - d.income_saved
     if free > 0:
         extras.append(("Belum masuk pos", rp(free)))
     label = "Uang saat ini" if d.is_current else "Sisa uang siklus ini"

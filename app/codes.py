@@ -31,6 +31,7 @@ CODE_HELP = (
     "• @LAIN — lain-lain: \"parkir 2rb @LAIN\"\n"
     "• @PINJAM — dibayar pakai uang tabungan (jadi utang): \"denda motor 300rb @PINJAM\"\n"
     "  Bayar utangnya: \"bayar utang 100rb\" atau \"lunasi utang\". Cek: \"utang\".\n"
+    "• Pemasukan tambahan ke satu pos (siklus ini saja): \"dapet fee 200rb @MKNMM\"\n"
     "Tanpa kode juga bisa; bot menebak seperti biasa. Lupa kodenya? Ketik \"kode unik\"."
 )
 

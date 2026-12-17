@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.finance.bills import bill_lines
 from app.finance.cycle import cycle_days
 from app.finance.debt import Debt, debt, next_due
-from app.finance.service import all_categories, compute_status, cycle_target, setting_int
+from app.finance.service import all_categories, compute_status, cycle_target, pos_income, setting_int
 from app.models import BudgetCycle, Category, CycleBudget, Transaction
 
 HISTORY_CYCLES = 6
@@ -115,6 +115,7 @@ class FinanceData:
     recent: list[TxRow] = field(default_factory=list)
     pos: list[PosRow] = field(default_factory=list)
     loan_spent: int = 0  # dibayar pakai tabungan siklus ini
+    income_saved: int = 0  # pemasukan tambahan yang langsung disetor ke tabungan
     debt: Debt | None = None  # utang ke tabungan (semua siklus)
     debt_due: date | None = None  # siklus berikutnya
 
@@ -165,6 +166,9 @@ def finance_data(s: Session, cycles: list[BudgetCycle], cycle: BudgetCycle, toda
     budgets: dict[int, dict[int, int]] = {c.id: {} for c in window}
     for cb in s.scalars(select(CycleBudget).where(CycleBudget.cycle_id.in_(budgets))):
         budgets[cb.cycle_id][cb.category_id] = int(cb.amount)
+    for c in window:
+        for cid, amount in pos_income(s, c).items():
+            budgets[c.id][cid] = budgets[c.id].get(cid, 0) + amount
 
     def var_budget_of(c: BudgetCycle) -> int:
         return sum(a for cid, a in budgets[c.id].items() if cid in variable)
@@ -294,6 +298,9 @@ def finance_data(s: Session, cycles: list[BudgetCycle], cycle: BudgetCycle, toda
     ]
     data.loan_spent = int(s.scalar(select(func.coalesce(func.sum(Transaction.amount), 0)).where(
         Transaction.type == "loan", Transaction.deleted_at.is_(None), in_cycle)))
+    data.income_saved = int(s.scalar(select(func.coalesce(func.sum(Transaction.amount), 0)).where(
+        Transaction.type == "income", Transaction.extra_alloc == "tabung", Transaction.deleted_at.is_(None),
+        in_cycle)))
     data.debt, data.debt_due = debt(s), next_due(s, today)
     return data
 

@@ -196,6 +196,8 @@ def _draft_line(d: Draft, show_date: bool) -> str:
     when = f" [{tgl(d.tx_date)}]" if show_date else ""
     if d.type == "income":
         label = "gaji/pemasukan dasar" if d.income_kind == "base" else "pemasukan tambahan"
+        if d.category:
+            label += f" → {d.category}"
         return f"• {d.description}: +{rp(d.amount or 0)} ({label}){when}"
     if d.type == "loan":
         return f"• {d.description}: {rp(d.amount or 0)} (pakai tabungan, jadi utang){when}"
@@ -243,18 +245,22 @@ def commit_transactions(ctx: Ctx, drafts: list[Draft], start_cycle: bool = False
     created: list[Transaction] = []
     for d in drafts:
         cat = (cats.get(d.category or "") or cats.get(DEFAULT_CATEGORY)) if d.type == "expense" else None
+        alloc = None
+        if d.type == "income" and d.income_kind == "extra" and d.category:
+            cat = cats.get(d.category)  # ke satu pos; Tabungan = disetor, targetnya tidak berubah
+            alloc = None if cat is None else "tabung" if cat.kind == "saving" else "pos"
         if cat is not None:
             d.category = cat.name
         tx = Transaction(
             type=d.type, amount=d.amount, category_id=cat.id if cat else None,
             description=d.description, tx_date=d.tx_date, source_msg_id=ctx.msg_id,
-            income_kind=d.income_kind if d.type == "income" else None,
+            income_kind=d.income_kind if d.type == "income" else None, extra_alloc=alloc,
         )
         s.add(tx)
         s.flush()
         created.append(tx)
         log_action(ctx, "transaction", tx.id, "create", None, tx_snapshot(tx))
-        if d.type == "income" and d.income_kind == "extra":
+        if d.type == "income" and d.income_kind == "extra" and alloc is None:
             extra_ids.append(tx.id)
 
     lines = _lines(drafts, "✅ Tercatat")
@@ -265,6 +271,7 @@ def commit_transactions(ctx: Ctx, drafts: list[Draft], start_cycle: bool = False
     expenses = [tx for tx in created if tx.type == "expense"]
     if expenses:
         lines += _after_expense(ctx, expenses)
+    lines += _pos_income_lines(ctx, [tx for tx in created if tx.extra_alloc == "pos"])
     if any(tx.type in ("loan", "repay") for tx in created):
         lines.append(debt_line(ctx) or "Utang ke tabungan sudah lunas 🎉")
     if extra_ids:
@@ -272,6 +279,23 @@ def commit_transactions(ctx: Ctx, drafts: list[Draft], start_cycle: bool = False
         lines.append("Pemasukan tambahan ini masuk ke mana: tabungan atau jatah biasa?")
     lines.append(UNDO_HINT)
     return "\n".join(lines)
+
+
+def _pos_income_lines(ctx: Ctx, txs: list[Transaction]) -> list[str]:
+    s = ctx.session
+    cycle = current_cycle(s)
+    if not txs:
+        return []
+    if cycle is None:
+        return ["Belum ada siklus berjalan, jadi anggaran pos belum berubah."]
+    s.flush()
+    budgets = cycle_snapshot(s, cycle.id)
+    lines = []
+    for cid in dict.fromkeys(tx.category_id for tx in txs):
+        cat = s.get(Category, cid)
+        lines.append(f"Anggaran {cat.name} siklus ini: {rp(budgets.get(cat.name, 0))} "
+                     f"(siklus berikutnya kembali {rp(int(cat.monthly_budget))}).")
+    return lines
 
 
 def _after_expense(ctx: Ctx, txs: list[Transaction]) -> list[str]:
@@ -500,6 +524,8 @@ def compute_status(s: Session, cycle: BudgetCycle, today: date) -> Status:
         r.category_id: int(r.amount)
         for r in s.scalars(select(CycleBudget).where(CycleBudget.cycle_id == cycle.id))
     }
+    for cid, amount in pos_income(s, cycle).items():
+        budget[cid] = budget.get(cid, 0) + amount
     in_cycle = Transaction.tx_date >= cycle.start_date
     if cycle.end_date is not None:
         in_cycle = in_cycle & (Transaction.tx_date <= cycle.end_date)
@@ -689,6 +715,18 @@ def cycle_report(s: Session, cyc: BudgetCycle, end: date, label: str) -> str:
     return _last_cycle_report(s, label, variable, others, sum(a for _, a in variable), cyc)
 
 
+def pos_income(s: Session, cycle: BudgetCycle) -> dict[int, int]:
+    """Pemasukan tambahan yang diarahkan ke satu pos ("dapet 200rb @MKNMM"): menambah anggaran pos itu
+    HANYA di siklus tersebut. Dihitung dari transaksi, jadi undo/hapus langsung berlaku."""
+    q = select(Transaction.category_id, func.sum(Transaction.amount)).where(
+        Transaction.type == "income", Transaction.extra_alloc == "pos", Transaction.deleted_at.is_(None),
+        Transaction.category_id.is_not(None), Transaction.tx_date >= cycle.start_date,
+    )
+    if cycle.end_date is not None:
+        q = q.where(Transaction.tx_date <= cycle.end_date)
+    return {cid: int(a) for cid, a in s.execute(q.group_by(Transaction.category_id))}
+
+
 def cycle_snapshot(s: Session, cycle_id: int) -> dict[str, int]:
     """Anggaran per kategori (nama -> nominal) SAAT siklus itu berjalan (tabel cycle_budgets),
     bukan anggaran sekarang: perbandingan siklus lalu tetap valid walau anggaran diubah."""
@@ -697,7 +735,11 @@ def cycle_snapshot(s: Session, cycle_id: int) -> dict[str, int]:
         .join(Category, CycleBudget.category_id == Category.id)
         .where(CycleBudget.cycle_id == cycle_id)
     ).all()
-    return {n: int(a) for n, a in rows}
+    snap = {n: int(a) for n, a in rows}
+    for cid, amount in pos_income(s, s.get(BudgetCycle, cycle_id)).items():
+        name = s.get(Category, cid).name
+        snap[name] = snap.get(name, 0) + amount
+    return snap
 
 
 def last_closed_cycle(s: Session) -> BudgetCycle | None:
