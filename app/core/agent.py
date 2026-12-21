@@ -26,6 +26,7 @@ from app.finance.parsing import (
     clean_description,
     find_amounts,
     find_dates,
+    _is_one_item,
     guess_category,
     is_main_meal,
     is_undo,
@@ -46,6 +47,7 @@ from app.finance.service import (
     Changes,
     debt_report,
     mark_as_loan,
+    money_report,
     move_from_saving,
     saving_report,
     set_daily_allowance,
@@ -447,6 +449,11 @@ def drafts_from_items(s: Session, items: list[Any], message: str, today: date) -
     with_amount = sum(1 for d in drafts if d.amount is not None)
     if drafts and with_amount < len(find_amounts(message)):
         return None  # LLM melewatkan item: pakai pemecah kode
+    if len(drafts) > 1 and with_amount == 1 and len(find_amounts(message)) == 1 and _is_one_item(message):
+        # "ayam goreng + nasi 26k": satu nominal untuk dua nama = satu catatan
+        paid = next(d for d in drafts if d.amount is not None)
+        paid.description = " + ".join(d.description for d in drafts)
+        return [paid]
     return drafts or None
 
 
@@ -675,6 +682,7 @@ def respond(
             or move_route(ctx, text)
             or pin_route(ctx, text)
             or daily_route(ctx, strip_codes(text))
+            or money_route(ctx, strip_codes(text))
             or target_route(ctx, text)
             or debt_route(ctx, strip_codes(text))
             or code_route(ctx, text)
@@ -809,6 +817,21 @@ def move_route(ctx: Ctx, text: str) -> tuple[str, str] | None:
     if pos is None:
         return None
     return "move_from_saving", move_from_saving(ctx, amounts[0].value, pos)
+
+
+_MONEY_RE = re.compile(
+    r"^(?:cek\s+|lihat\s+)?(?:"
+    r"(?:sisa|total)\s+(?:uang|duit)(?:ku)?(?:\s+(?:bulanan|bulan\s+ini|siklus\s+ini|saat\s+ini|sekarang|saya|aku|ku|"
+    r"tinggal|masih|ada|berapa))*"
+    r"|(?:uang|duit)(?:ku)?(?:\s+(?:bulanan|bulan\s+ini|siklus\s+ini|saat\s+ini|sekarang|saya|aku|ku|tinggal|masih|ada))*"
+    r"\s+berapa(?:\s+(?:sekarang|saat\s+ini|bulan\s+ini))?)[\s?.!]*$", re.I)
+
+
+def money_route(ctx: Ctx, text: str) -> tuple[str, str] | None:
+    """"sisa uang bulanan berapa?" / "uang saya berapa": uang saat ini + sisa tiap pos (tanpa LLM)."""
+    if _MONEY_RE.match(text):
+        return "get_budget_status", money_report(ctx)
+    return None
 
 
 _DAILY_RE = re.compile(

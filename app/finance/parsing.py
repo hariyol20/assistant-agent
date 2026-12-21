@@ -441,12 +441,24 @@ def clean_description(text: str) -> str:
     return (t[:1].upper() + t[1:])[:100] if t else ""
 
 
+_HARD_SPLIT_RE = re.compile(r"[;\n]|(?<!\d),|,(?!\d)")
+_JOINER_RE = re.compile(r"\s+(?:dan|sama|terus|\+)\s+", re.IGNORECASE)
+
+
+def _is_one_item(text: str) -> bool:
+    """Tepat satu nominal, ada "+"/"dan"/"sama", dan tidak ada koma/titik koma/baris baru."""
+    return (len(find_amounts(text)) == 1 and _JOINER_RE.search(text) is not None
+            and _HARD_SPLIT_RE.search(text) is None)
+
+
 def parse_items(text: str, today: date) -> list[ParsedItem]:
     """Pecah "makan siang 25rb, kopi 18k, parkir 2000" menjadi item transaksi."""
     message_dates = find_dates(text, today)
     default_date = message_dates[0].value if len(message_dates) == 1 else today
     items: list[ParsedItem] = []
-    for segment in _SPLIT_RE.split(text):
+    # "ayam goreng + nasi 26k": satu nominal untuk beberapa nama = satu catatan (bukan dua item, satu tanpa nominal).
+    segments = [text] if _is_one_item(text) else _SPLIT_RE.split(text)
+    for segment in segments:
         if not segment or not segment.strip():
             continue
         amounts = find_amounts(segment)

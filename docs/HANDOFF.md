@@ -804,6 +804,13 @@ karakter deskripsi yang dilihat. Perbaikan di `app/jobs/score.py`:
   ("batalkan pembayaran grab, tambahkan jamnya jadi jam 09.00" sempat menghapus tugasnya).
 - Konfirmasi tugas baru memakai ikon 🔗 untuk link. Tes: `tests/test_link_fixes.py`.
 
+## 11ee. "ayam goreng + nasi 26k" dan "sisa uang bulanan berapa?" (21 Des 2026; tanpa migrasi)
+- Satu nominal + "+"/"dan"/"sama" tanpa koma = SATU catatan ("Ayam goreng + nasi"); hasil LLM berupa dua item dengan satu nominal
+  digabung juga (`parsing._is_one_item`). Dua nominal atau pemisah koma tetap dipecah.
+- `money_route` (sebelum LLM): "sisa uang bulanan/bulan ini berapa", "uang saya berapa" -> `service.money_report`: Uang saat ini
+  (sama dengan kartu dashboard), sisa tiap pos, saldo tabungan, utang. Status anggaran umum kini memuat baris "💵 Uang saat ini".
+- Tes: `tests/test_money_answers.py`.
+
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
 - Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python

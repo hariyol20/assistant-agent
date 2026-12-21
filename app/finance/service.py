@@ -399,6 +399,47 @@ def move_from_saving(ctx: Ctx, amount: int, pos: str) -> str:
     return propose_transactions(ctx, [Draft("loan", amount, f"Pindah ke {cat.name}", cat.name, ctx.today)])
 
 
+def money_now(s: Session, cycle: BudgetCycle, st: "Status") -> tuple[int, int, int]:
+    """(pemasukan siklus, terpakai, tabungan disetor). Sama dengan kartu "Uang saat ini" di dashboard:
+    tabungan tetap uang sendiri, jadi tidak mengurangi; pinjaman tanpa pos (dibayar pakai tabungan) mengurangi."""
+    extra = int(s.scalar(select(func.coalesce(func.sum(Transaction.amount), 0)).where(
+        Transaction.type == "income", Transaction.income_kind == "extra", Transaction.deleted_at.is_(None),
+        Transaction.tx_date >= cycle.start_date)))
+    loans = int(s.scalar(select(func.coalesce(func.sum(Transaction.amount), 0)).where(
+        Transaction.type == "loan", Transaction.category_id.is_(None), Transaction.deleted_at.is_(None),
+        Transaction.tx_date >= cycle.start_date)))
+    saving = {c.id for c in st.cats if c.kind == "saving"}
+    out = sum(v for cid, v in st.spent.items() if cid not in saving) + loans
+    return int(cycle.income_amount or 0) + extra, out, sum(v for cid, v in st.spent.items() if cid in saving)
+
+
+def money_line(ctx: Ctx, cycle: BudgetCycle, st: "Status") -> str:
+    income, out, _ = money_now(ctx.session, cycle, st)
+    return f"💵 Uang saat ini: {_signed_rp(income - out)} (pemasukan {rp(income)} − terpakai {rp(out)})"
+
+
+def money_report(ctx: Ctx) -> str:
+    """Jawaban "sisa uang bulanan berapa?": uang saat ini, sisa tiap pos, saldo tabungan, dan utang."""
+    s = ctx.session
+    cycle = current_cycle(s)
+    if cycle is None:
+        return "Belum ada siklus berjalan, jadi sisa uang belum dihitung. Catat gaji dulu: \"gaji masuk 5.729.000\"."
+    st = compute_status(s, cycle, ctx.today)
+    income, out, saved = money_now(s, cycle, st)
+    lines = [money_line(ctx, cycle, st), f"Sisa tiap pos siklus ini ({st.days.left} hari lagi):"]
+    for c in st.cats:
+        if c.kind == "saving":
+            lines.append(f"• {c.name}: disetor {rp(saved)} dari target {rp(cycle_target(cycle, 'ideal'))}")
+        else:
+            lines.append(f"• {c.name}: sisa {_left_text(st.budget.get(c.id, 0) - st.spent.get(c.id, 0))} "
+                         f"(terpakai {rp(st.spent.get(c.id, 0))} dari {rp(st.budget.get(c.id, 0))})")
+    lines.append(saving_line(ctx))
+    owed = debt_line(ctx)
+    if owed:
+        lines.append(owed)
+    return "\n".join(lines)
+
+
 def debt_report(ctx: Ctx) -> str:
     """Jawaban "utang": sisa dan dipakai untuk apa."""
     from app.finance.debt import debt
@@ -674,6 +715,7 @@ def budget_status(ctx: Ctx, category: str | None = None) -> str:
         lines += bill_lines(s, ctx.today, category_id=cat.id)
         return "\n".join(lines)
 
+    lines.append(money_line(ctx, cycle, st))
     owed = debt_line(ctx)
     if owed:
         lines.append(owed)
