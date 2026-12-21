@@ -99,10 +99,18 @@ class AmountToken:
     text: str
 
 
+_URL_MASK_RE = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
+
+
+def mask_urls(text: str) -> str:
+    """Alamat web diganti spasi (panjang sama): angka di dalam link bukan nominal."""
+    return _URL_MASK_RE.sub(lambda m: " " * len(m.group(0)), text)
+
+
 def find_amounts(text: str) -> list[AmountToken]:
-    """Semua nominal di teks, berurutan."""
+    """Semua nominal di teks, berurutan. Angka di dalam link diabaikan."""
     found = []
-    for m in _AMOUNT_RE.finditer(text):
+    for m in _AMOUNT_RE.finditer(mask_urls(text)):
         value = _match_value(m)
         if value is not None and not _is_year(m, value):
             found.append(AmountToken(m.start(), m.end(), value, m.group(0).strip()))

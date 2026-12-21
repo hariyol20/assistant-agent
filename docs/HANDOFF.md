@@ -795,6 +795,15 @@ karakter deskripsi yang dilihat. Perbaikan di `app/jobs/score.py`:
 - Tes lama `test_sprint4.add_task` kini mengisi `created_at` tiruan (jam sistem asli sudah melewati tanggal tes).
 - Tes: `tests/test_pin.py`.
 
+## 11dd. Perbaikan salah baca dari log 21 Des 2026 (tanpa migrasi, tanpa ubah prompt/tool LLM)
+- Angka di dalam alamat web bukan nominal (`parsing.mask_urls` di `find_amounts`): "ganti link ... conversationId=1006664"
+  sempat tercatat pengeluaran Rp1.006.664.
+- "ganti/ubah link <tugas> dengan link berikut <url>" (aksi `relink`): menimpa baris link di catatan tugas, catatan lain tetap; bisa di-undo.
+- "tugas X selesai" menyelesaikan tugas yang ADA (`agent._DONE_TAIL_RE` di `_add_task`), bukan membuat tugas "X selesai".
+- Aksi delete dari LLM diubah jadi ubah jam bila pesan berbunyi "jadi/tambahkan ... jam N" tanpa kata hapus/nggak jadi
+  ("batalkan pembayaran grab, tambahkan jamnya jadi jam 09.00" sempat menghapus tugasnya).
+- Konfirmasi tugas baru memakai ikon 🔗 untuk link. Tes: `tests/test_link_fixes.py`.
+
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
 - Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python

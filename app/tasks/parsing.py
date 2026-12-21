@@ -352,6 +352,28 @@ def match_task_note(text: str) -> NoteMatch | None:
     return None
 
 
+_RELINK_URL = r"(?:link\s+)?(?:berikut\s*:?\s*|baru\s*:?\s*)?(?P<url>https?://\S+)"
+_RELINK_RES = [
+    # "ganti link ujian sertifikasi dengan link berikut https://..."
+    re.compile(rf"^\s*(?:tolong\s+)?(?:ganti|ubah|update|perbarui)\s+link\s+(?:untuk\s+|ke\s+)?(?:tugas\s+)?(?P<t>.+?)"
+               rf"\s+(?:dengan|jadi|menjadi|ke)\s+{_RELINK_URL}\s*$", re.IGNORECASE | re.DOTALL),
+    # "untuk tugas ujian sertifikasi ganti link dengan https://..."
+    re.compile(rf"^\s*(?:untuk\s+)?(?:tugas\s+)?(?P<t>.+?)\s+(?:ganti|ubah|update|perbarui)\s+link\s+"
+               rf"(?:dengan|jadi|menjadi|ke)\s+{_RELINK_URL}\s*$", re.IGNORECASE | re.DOTALL),
+]
+
+
+def match_task_relink(text: str) -> NoteMatch | None:
+    """"Ganti link <tugas> dengan link berikut <url>": link lama di catatan tugas diganti (bukan ditambah)."""
+    for rx in _RELINK_RES:
+        m = rx.match(text.strip())
+        if m:
+            target = m.group("t").strip(" ,.:-")
+            if target:
+                return NoteMatch(target, m.group("url").rstrip(".,;)"))
+    return None
+
+
 _TASK_WORDS = r"(?:tugas|jadwal|agenda|to-?do|kegiatan|acara)"
 _ATTACH_CAPTION_RES = [
     # "untuk tugas ujian", "lampirkan ke tugas ujian", "simpan file ini di tugas ujian"

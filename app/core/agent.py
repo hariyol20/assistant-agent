@@ -521,8 +521,17 @@ def task_drafts_from_items(items: list[Any], message: str, now_wib: datetime) ->
     return drafts or None
 
 
+_DONE_TAIL_RE = re.compile(
+    r"^(?:tugas\s+)?(?:yang\s+|yg\s+)?(?P<t>.+?)\s+(?:(?:udah|sudah|dah|telah)\s+)?(?:selesai|beres|kelar|done)"
+    r"(?:\s+(?:dikerjakan|dikerjain|ya|kok|nih|dong))?$", re.I)
+
+
 def _add_task(ctx: Ctx, items: list[Any], message: str) -> str:
     now_wib = _now_wib(ctx)
+    done = _DONE_TAIL_RE.match(message.strip().rstrip("!."))
+    if done and find_task_candidates(ctx.session, done.group("t"), ctx.today, ("open",)):
+        # "tugas X selesai" menyelesaikan tugas yang ADA; bukan tugas baru berjudul "X selesai".
+        return update_task(ctx, done.group("t"), "done")
     rule_drafts = parse_tasks(message, now_wib)
     drafts = task_drafts_from_items(items, message, now_wib) if items else None
     if drafts is None or len(drafts) < len(rule_drafts):
@@ -550,11 +559,20 @@ def _list_tasks(ctx: Ctx, a: dict[str, Any], message: str) -> str:
     return list_tasks(ctx, rng, day, open_only)
 
 
+_TIME_CHANGE_RE = re.compile(
+    r"(?:jadi|menjadi|ubah|ganti|tambah\w*|pindah\w*|jadikan)\s+(?:jamnya\s+|waktunya\s+)?(?:jadi\s+)?(?:jam|pukul)\s*\d", re.I)
+_DELETE_WORD_RE = re.compile(r"(?<!\w)(?:hapus|buang|delete|nggak\s+jadi|ga\s+jadi|gak\s+jadi)(?!\w)", re.I)
+
+
 def _update_task(ctx: Ctx, a: dict[str, Any], message: str) -> str:
     today = ctx.today
     action = str(a.get("action") or "")
     target = str(a.get("target") or "")
     um = match_task_update(message, today)
+    if action == "delete" and _TIME_CHANGE_RE.search(message) and not _DELETE_WORD_RE.search(message):
+        # "batalkan pembayaran grab, tambahkan jamnya jadi jam 09.00": "batalkan" bagian judul, ini ubah jam.
+        action, a = "reschedule", {"target": re.sub(r"^tugas\s+", "", str(a.get("target") or ""), flags=re.I)}
+        return update_task(ctx, a["target"], "reschedule", parse_when(message, today, prefer_past=False))
     if action == "reschedule" and um and um.when_text:
         when: When | None = parse_when(um.when_text, today)  # pola kode atas pesan asli lebih dipercaya
     else:

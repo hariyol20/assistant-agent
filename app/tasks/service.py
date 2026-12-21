@@ -24,6 +24,7 @@ from app.tasks.attachments import (
     SendFile,
     attachments_for,
     bot_details,
+    urls_in,
     queue_files,
     size_text,
 )
@@ -33,6 +34,7 @@ from app.tasks.parsing import (
     default_date_for_time,
     match_attachment_query,
     match_task_note,
+    match_task_relink,
 )
 from app.when import When, next_occurrence, parse_when, rule_label
 
@@ -160,7 +162,7 @@ def add_tasks(ctx: Ctx, drafts: list[TaskDraft]) -> str:
         if d.recurrence:
             line += f" (🔁 {rule_label(d.recurrence)}, dibuat s.d. {tgl(dates[-1], False)})"
         if d.notes:
-            line += f"\n   📝 {d.notes}"
+            line += "\n" + "\n".join(bot_details(d.notes, None))
         lines_by_date.setdefault(d.due_date, []).append(line)
 
     out: list[str] = []
@@ -394,14 +396,14 @@ def update_task(
     task_id: int | None = None, notes: str | None = None, attachment: dict[str, Any] | None = None,
 ) -> str:
     s, today = ctx.session, ctx.today
-    if action not in ("done", "reschedule", "delete", "reopen", "note", "attach", "pin", "unpin"):
+    if action not in ("done", "reschedule", "delete", "reopen", "note", "attach", "pin", "unpin", "relink"):
         return 'Mau diapain tugasnya? Mis. "meeting udah selesai", "pindahin meeting ke besok", "hapus tugas meeting".'
     if task_id is not None:
         found: Task | list[Task] | None = s.get(Task, task_id)
     else:
         statuses = ("done",) if action == "reopen" else ("open",)  # pin/unpin: hanya yang belum selesai
         found = _pick(find_task_candidates(s, target, today, statuses), today)
-        if found is None and action in ("delete", "note", "attach"):  # tugas yang sudah selesai juga boleh
+        if found is None and action in ("delete", "note", "attach", "relink"):  # tugas yang sudah selesai juga boleh
             found = _pick(find_task_candidates(s, target, today, ("done",)), today)
     if found is None:
         return f'Hmm, nggak nemu tugas "{target.strip()}". Coba sebut judulnya, atau cek "tugas yang belum selesai".'
@@ -414,7 +416,7 @@ def update_task(
         })
         verb = {"done": "ditandai selesai", "reschedule": "dipindah", "delete": "dihapus", "reopen": "dibuka lagi",
                 "note": "ditambahi catatan", "attach": "diberi lampiran", "pin": "disematkan",
-                "unpin": "dilepas sematannya"}
+                "unpin": "dilepas sematannya", "relink": "diganti linknya"}
         lines = [f"Ada {len(found)} tugas yang cocok. Yang mana mau {verb[action]}?"]
         lines += [f"{i}. {t.title} ({when_text(t.due_date, due_time(t))})" for i, t in enumerate(found, 1)]
         lines.append('Balas nomornya ya (boleh lebih dari satu, mis. "1 dan 3", atau "semua").')
@@ -435,6 +437,15 @@ def update_task(
         s.flush()
         log_action(ctx, "task_attachment", row.id, "create", None, {"task_id": t.id, "file_name": row.file_name})
         return f"📎 Lampiran ditambahkan ke: {label}\n   📎 {row.file_name}\n{UNDO_HINT}"
+    if action == "relink":
+        if not notes:
+            return 'Link barunya mana? Mis. "ganti link ujian dengan link berikut https://...".'
+        before = task_snapshot(t)
+        kept = [line for line in (t.notes or "").splitlines() if line.strip() and not urls_in(line)]
+        t.notes = "\n".join([*kept, notes])[:MAX_NOTES]
+        s.flush()
+        log_action(ctx, "task", t.id, "update", before, task_snapshot(t))
+        return f"🔗 Link diganti di: {label}\n   🔗 {notes}\n{UNDO_HINT}"
     if action == "note":
         if not notes:
             return 'Catatannya apa? Mis. "untuk tugas meeting tambahkan catatan: bawa laptop".'
@@ -565,6 +576,9 @@ def attachment_route(ctx: Ctx, text: str) -> tuple[str, str] | None:
 def note_route(ctx: Ctx, text: str) -> tuple[str, str] | None:
     """"Untuk tugas X tambahkan link/catatan ...": tempel ke tugas yang sudah ada (tanpa LLM, jadi tidak
     pernah menjadi tugas baru yang kembar)."""
+    r = match_task_relink(text)
+    if r is not None:
+        return "update_task", update_task(ctx, r.target, "relink", notes=r.notes)
     m = match_task_note(text)
     if m is None:
         return None
