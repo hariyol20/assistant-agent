@@ -51,7 +51,16 @@ from app.finance.service import (
 from app.messaging.base import MessagingAdapter
 from app.models import ErrorLog, JobRun, MessageLog, OutboundQueue, Task, Transaction
 from app.tasks.attachments import attachments_for, bot_details
-from app.tasks.service import SERIES_COUNT, _list_week, _tasks_between, block, due_time, hhmm, to_due_at
+from app.tasks.service import (
+    SERIES_COUNT,
+    _list_week,
+    _tasks_between,
+    block,
+    due_time,
+    hhmm,
+    pinned_lines,
+    to_due_at,
+)
 from app.when import next_occurrence
 
 if TYPE_CHECKING:
@@ -420,7 +429,8 @@ def night_text(s: Session, now: datetime) -> str | None:
     open_today = _tasks_between(s, today, today, open_only=True)
     late = overdue_lines(s, today)
     next_day = _tasks_between(s, tomorrow, tomorrow, open_only=True)
-    if not open_today and not late and not next_day:
+    pins = pinned_lines(s, today)
+    if not open_today and not late and not next_day and not pins:
         return None
     atts = attachments_for(s, [t.id for t in [*open_today, *next_day]])
     lines = ["🌙 Tinjauan malam"]
@@ -437,6 +447,7 @@ def night_text(s: Session, now: datetime) -> str | None:
         lines += [block(t, atts.get(t.id)) for t in next_day[:OVERDUE_LIST_MAX]]
         if len(next_day) > OVERDUE_LIST_MAX:
             lines.append(f"…dan {len(next_day) - OVERDUE_LIST_MAX} lagi (ketik \"tugas besok\").")
+    lines += pins  # pengingat ekstra tiap malam, sampai tugasnya selesai
     return "\n".join(lines)
 
 
@@ -535,6 +546,7 @@ def queue_morning(s: Session, now: datetime) -> None:
 def morning_text(s: Session, now: datetime, merged: list[OutboundQueue]) -> str:
     today = today_wib(now)
     lines = [f"☀️ Pagi! {_DAY_FULL[today.weekday()]}, {tgl(today, False)}"]
+    lines += pinned_lines(s, today)  # sematan paling atas: pengingat ekstra tiap pagi
     tasks = _tasks_between(s, today, today, open_only=True)
     if tasks:
         lines.append(f"📋 Hari ini {len(tasks)} tugas:")

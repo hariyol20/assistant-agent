@@ -15,8 +15,9 @@ CODE_CATEGORIES = {
     "TBG": "Tabungan",
     "LAIN": "Lain-lain",
 }
+PIN = "PIN"  # sematkan: tugas penting yang diingatkan tiap pagi dan malam
 MOVE = "PINDAH"  # tabungan dipindah ke satu pos: menambah anggaran pos itu dan jadi utang
-CODES = (TODO, LOAN, MOVE, *CODE_CATEGORIES)
+CODES = (TODO, PIN, LOAN, MOVE, *CODE_CATEGORIES)
 
 _CODE_RE = re.compile(r"(?<![A-Za-z_/@.])@(" + "|".join(CODES) + r")(?![\w@]|\.\w)", re.I)
 _ASK_RE = re.compile(r"^(?:apa\s+)?(?:daftar\s+|list\s+)?kode(?:\s*unik)?(?:nya)?(?:\s+apa(?:\s+(?:aja|saja))?)?[\s?!.]*$", re.I)
@@ -26,6 +27,7 @@ _FILLER = {"ya", "yaa", "dong", "deh", "aja", "saja", "tolong", "makasih", "than
 CODE_HELP = (
     "🔖 Kode unik (taruh di belakang perintah):\n"
     "• @TODO — kegiatan/tugas: \"lari besok jam 05.00 @TODO\"\n"
+    "• @PIN — sematkan tugas penting (diingatkan tiap pagi & malam): \"tagih deposit kos @PIN\"\n"
     "• @KOSAN — bayar kos: \"bayar kos 1,55jt @KOSAN\"\n"
     "• @MKNMM — makan & minum: \"nasi padang 18rb @MKNMM\"\n"
     "• @TBG — tabungan: \"nabung 2jt @TBG\"\n"
@@ -36,6 +38,10 @@ CODE_HELP = (
     "• Pemasukan tambahan ke satu pos (siklus ini saja): \"dapet fee 200rb @MKNMM\"\n"
     "Tanpa kode juga bisa; bot menebak seperti biasa. Lupa kodenya? Ketik \"kode unik\"."
 )
+
+
+def has_code(text: str, code: str) -> bool:
+    return any(m.group(1).upper() == code for m in _CODE_RE.finditer(text or ""))
 
 
 def asks_codes(text: str) -> bool:

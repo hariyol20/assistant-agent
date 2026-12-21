@@ -784,6 +784,17 @@ karakter deskripsi yang dilihat. Perbaikan di `app/jobs/score.py`:
 - Pasang: Chrome (laptop) menu -> Cast, save, and share -> Install page as app; Android Chrome "Tambahkan ke layar utama"; iPhone
   Safari Bagikan -> Add to Home Screen. Bukan widget berisi angka, hanya jendela aplikasi. Tes: `tests/test_web_app.py`.
 
+## 11cc. Sematkan tugas penting (21 Des 2026; migrasi `0011_task_pin`, aditif)
+- Kolom `tasks.pinned_at`. Perintah (tanpa LLM): "sematkan/pin <judul>", "lepas pin <judul>", "pin" (daftar); kode `@PIN`
+  ("tagih deposit kos @PIN" membuat tugas, bertanggal atau tidak, langsung disematkan; "yang X @PIN" menyematkan yang ada).
+  Beberapa yang cocok -> ditanya nomor (aksi `pin`/`unpin` lewat `update_task`, bisa di-undo).
+- Pengingat ekstra: bagian "📌 Disematkan (N)" paling atas di ringkasan pagi dan paling bawah di tinjauan malam (tinjauan malam
+  kini terkirim tiap hari selama ada sematan), plus kartu "Disematkan" di Beranda dan halaman To-Do. Hilang otomatis saat selesai/dihapus.
+- Ikon hint "tanpa tanggal" diganti 🗂️ supaya 📌 khusus sematan.
+- Temuan: tanpa kode dan tanpa LLM, "Tagih deposit kos ..." terbaca pengeluaran (kata "kos"); pakai @TODO/@PIN.
+- Tes lama `test_sprint4.add_task` kini mengisi `created_at` tiruan (jam sistem asli sudah melewati tanggal tes).
+- Tes: `tests/test_pin.py`.
+
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
 - Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python

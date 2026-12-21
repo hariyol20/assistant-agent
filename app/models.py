@@ -235,6 +235,7 @@ class Task(Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     series_id: Mapped[int | None] = mapped_column(BigInteger)
     source_msg_id: Mapped[str | None] = mapped_column(Text)
+    pinned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # disematkan: pengingat ekstra tiap hari
 
 
 class TaskAttachment(Base):

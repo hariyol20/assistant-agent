@@ -1,6 +1,6 @@
 """Beranda: ringkasan hari ini dari tiga modul."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from html import escape
 
@@ -13,6 +13,7 @@ from app.finance.fmt import WIB, rp, rp_round, tgl, today_wib
 from app.finance.report_data import TodayFigures, today_figures
 from app.finance.service import current_cycle
 from app.models import JobListing, Task
+from app.tasks.service import pinned_tasks
 from app.web.modules.debt import debt_body
 from app.web.layout import (
     card_head,
@@ -48,6 +49,7 @@ class View:
     time_label: str = ""
     debt: Debt | None = None
     debt_due: date | None = None
+    pinned: list[tuple[str, str]] = field(default_factory=list)  # (judul, kapan)
 
 
 def greeting_for(hour: int) -> str:
@@ -86,6 +88,7 @@ def load(s: Session, now: datetime) -> View:
         jobs_interview=jobs.get("interview", 0), greeting=greeting_for(now.astimezone(WIB).hour),
         time_label=f"{now.astimezone(WIB):%H.%M} WIB",
         debt=debt(s), debt_due=next_due(s, today),
+        pinned=[(t.title, tgl(t.due_date, False) if t.due_date else "tanpa tanggal") for t in pinned_tasks(s)],
     )
 
 
@@ -135,6 +138,10 @@ def _todo_panel(v: View) -> str:
         rows = empty("Tidak ada tugas terbuka hari ini.")
     if v.overdue:
         rows += f'<div class="notice">⚠️ {v.overdue} tugas lewat jadwal (7 hari terakhir).</div>'
+    if v.pinned:  # sematan selalu terlihat di Beranda
+        pins = item_list([item(escape(title), when, lead_html='<span class="ci warn">' + icon("pin") + "</span>")
+                          for title, when in v.pinned[:MAX_TASKS]])
+        rows = f'<div class="card-head sect"><span class="ci warn">{icon("pin")}</span><h2>Disematkan</h2></div>' + pins + rows
     badge = sticker(f"{v.tasks_today_total} agenda hari ini") if v.tasks_today_total else ""
     return panel(head + title + rows + more("/dashboard/tugas", "Lihat detail to-do", solid=True), "butter", badge)
 

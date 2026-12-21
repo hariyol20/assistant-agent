@@ -103,6 +103,9 @@ def render(d: TaskData) -> str:
             + _tiles(d) + searchbar(TASK_PATH, "Cari dan saring tugas…"))
     budget = Budget()  # jatah foto yang tampil langsung di halaman ini
     left = ""
+    if d.pinned:
+        left += card("Disematkan", _items(d.pinned, show_date=True, budget=budget), "pin", panel_tone="rose",
+                     aside=f"{len(d.pinned)} tugas")
     if d.overdue or d.overdue_older:
         body = _items(d.overdue, show_date=True, budget=budget) if d.overdue else ""
         if d.overdue_older:

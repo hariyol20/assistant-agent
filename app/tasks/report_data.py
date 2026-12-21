@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.finance.fmt import WIB
 from app.models import Task, TaskAttachment
 from app.tasks.attachments import attachments_for
-from app.tasks.service import CARRY_DAYS, due_time, hhmm
+from app.tasks.service import CARRY_DAYS, due_time, hhmm, pinned_tasks
 from app.when import rule_label
 
 AGENDA_DAYS = 7  # hari ini + 7 hari ke depan
@@ -74,6 +74,7 @@ class TaskData:
     weeks: list[WeekRow]  # lama -> baru
     series: list[SeriesRow]
     priority: dict[int, int]  # tugas terbuka s.d. 7 hari ke depan + tanpa tanggal
+    pinned: list[TaskRow] = field(default_factory=list)  # disematkan, tanggal berapa pun
 
     @property
     def today_count(self) -> int:
@@ -98,6 +99,12 @@ def file_refs(atts: list[TaskAttachment] | None) -> list[FileRef]:
 def _row(t: Task, atts: dict[int, list[TaskAttachment]] | None = None) -> TaskRow:
     return TaskRow(t.due_date, hhmm(due_time(t)), t.title, t.priority == 1, bool(t.recurrence),
                    t.notes or "", file_refs((atts or {}).get(t.id)))
+
+
+def pinned_rows(s: Session) -> list[TaskRow]:
+    tasks = pinned_tasks(s)
+    atts = attachments_for(s, [t.id for t in tasks])
+    return [_row(t, atts) for t in tasks]
 
 
 def _order(t: Task) -> tuple:
@@ -168,4 +175,5 @@ def task_data(s: Session, today: date) -> TaskData:
         today=today, agenda=sorted(by_day.items()), overdue=overdue, overdue_older=overdue_older,
         undated=undated[:MAX_UNDATED], undated_total=len(undated), load=sorted(load.items()), weeks=weeks,
         series=sorted(series.values(), key=lambda r: (r.next_day, r.title)), priority=priority,
+        pinned=pinned_rows(s),
     )

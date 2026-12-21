@@ -67,11 +67,12 @@ def to_due_at(d: date | None, tm: time | None) -> datetime | None:
 
 
 def task_snapshot(t: Task) -> dict[str, Any]:
-    cols = ["title", "notes", "due_at", "due_date", "priority", "status", "recurrence", "completed_at", "series_id"]
+    cols = ["title", "notes", "due_at", "due_date", "priority", "status", "recurrence", "completed_at", "series_id",
+            "pinned_at"]
     return {c: _jsonable(getattr(t, c)) for c in cols}
 
 
-def _line(t: Task, show_date: bool = False, today: date | None = None) -> str:
+def _line(t: Task, show_date: bool = False, today: date | None = None, pin: bool = True) -> str:
     box = "✅" if t.status == "done" else "⬜"
     parts = [box]
     if show_date:
@@ -83,6 +84,8 @@ def _line(t: Task, show_date: bool = False, today: date | None = None) -> str:
     line = " ".join(parts)
     if t.priority == 1:
         line += " ❗"
+    if pin and t.pinned_at and t.status == "open":
+        line += " 📌"
     if t.recurrence:
         line += " 🔁"
     if today and t.status == "open" and t.due_date and t.due_date < today:
@@ -95,9 +98,24 @@ def _sort_key(t: Task) -> tuple[Any, ...]:
     return (t.due_date or date.max, tm is None, tm or time(0), t.priority, t.id)
 
 
-def block(t: Task, atts: list[TaskAttachment] | None, show_date: bool = False, today: date | None = None) -> str:
+def block(t: Task, atts: list[TaskAttachment] | None, show_date: bool = False, today: date | None = None,
+          pin: bool = True) -> str:
     """Satu tugas + link/catatan + nama berkas di bawahnya (jawaban bot, ringkasan pagi)."""
-    return "\n".join([_line(t, show_date, today), *bot_details(t.notes, atts)])
+    return "\n".join([_line(t, show_date, today, pin), *bot_details(t.notes, atts)])
+
+
+def pinned_tasks(s: Session) -> list[Task]:
+    """Tugas disematkan yang belum selesai: yang bertanggal dulu (terdekat), lalu yang tanpa tanggal."""
+    return sorted(s.scalars(select(Task).where(Task.status == "open", Task.pinned_at.is_not(None))), key=_sort_key)
+
+
+def pinned_lines(s: Session, today: date) -> list[str]:
+    """Bagian "Disematkan" untuk ringkasan pagi, tinjauan malam, dan daftar (kosong bila tidak ada)."""
+    tasks = pinned_tasks(s)
+    if not tasks:
+        return []
+    atts = attachments_for(s, [t.id for t in tasks])
+    return [f"📌 Disematkan ({len(tasks)}):", *[block(t, atts.get(t.id), True, today, pin=False) for t in tasks]]
 
 
 def queue_task_files(tasks: list[Task], atts: dict[int, list[TaskAttachment]], limit: int = MAX_SEND) -> list[str]:
@@ -224,7 +242,7 @@ def list_tasks(ctx: Ctx, rng: str, day: date | None = None, open_only: bool = Fa
         lines += _carry_offer(ctx)
         undated = s.scalar(select(func.count()).select_from(Task).where(Task.status == "open", Task.due_date.is_(None)))
         if undated:
-            lines.append(f'📌 {undated} tugas tanpa tanggal (ketik "tugas yang belum selesai").')
+            lines.append(f'🗂️ {undated} tugas tanpa tanggal (ketik "tugas yang belum selesai").')
     if day <= today:
         spend = _spend_line(s, day, day, "hari ini" if day == today else tgl(day, False))
         if spend:
@@ -376,12 +394,12 @@ def update_task(
     task_id: int | None = None, notes: str | None = None, attachment: dict[str, Any] | None = None,
 ) -> str:
     s, today = ctx.session, ctx.today
-    if action not in ("done", "reschedule", "delete", "reopen", "note", "attach"):
+    if action not in ("done", "reschedule", "delete", "reopen", "note", "attach", "pin", "unpin"):
         return 'Mau diapain tugasnya? Mis. "meeting udah selesai", "pindahin meeting ke besok", "hapus tugas meeting".'
     if task_id is not None:
         found: Task | list[Task] | None = s.get(Task, task_id)
     else:
-        statuses = ("done",) if action == "reopen" else ("open",)
+        statuses = ("done",) if action == "reopen" else ("open",)  # pin/unpin: hanya yang belum selesai
         found = _pick(find_task_candidates(s, target, today, statuses), today)
         if found is None and action in ("delete", "note", "attach"):  # tugas yang sudah selesai juga boleh
             found = _pick(find_task_candidates(s, target, today, ("done",)), today)
@@ -395,7 +413,8 @@ def update_task(
             "time": when.time.strftime("%H:%M") if when and when.time else None,
         })
         verb = {"done": "ditandai selesai", "reschedule": "dipindah", "delete": "dihapus", "reopen": "dibuka lagi",
-                "note": "ditambahi catatan", "attach": "diberi lampiran"}
+                "note": "ditambahi catatan", "attach": "diberi lampiran", "pin": "disematkan",
+                "unpin": "dilepas sematannya"}
         lines = [f"Ada {len(found)} tugas yang cocok. Yang mana mau {verb[action]}?"]
         lines += [f"{i}. {t.title} ({when_text(t.due_date, due_time(t))})" for i, t in enumerate(found, 1)]
         lines.append('Balas nomornya ya (boleh lebih dari satu, mis. "1 dan 3", atau "semua").')
@@ -427,6 +446,18 @@ def update_task(
         log_action(ctx, "task", t.id, "update", before, task_snapshot(t))
         shown = "\n".join(bot_details(notes, None))  # 🔗 untuk link, 📝 untuk catatan: sama dengan daftar tugas
         return f"📝 Catatan ditambahkan ke: {label}\n{shown}\n{UNDO_HINT}"
+    if action in ("pin", "unpin"):
+        pin = action == "pin"
+        if pin == (t.pinned_at is not None):
+            return f"{label} memang sudah {'disematkan' if pin else 'tidak disematkan'}."
+        before = task_snapshot(t)
+        t.pinned_at = ctx.now if pin else None
+        s.flush()
+        log_action(ctx, "task", t.id, "update", before, task_snapshot(t))
+        if pin:
+            return (f"📌 Disematkan: {label}\nAkan muncul di ringkasan pagi dan tinjauan malam sampai selesai. "
+                    f'Lepas: "lepas pin {t.title.lower()}".\n{UNDO_HINT}')
+        return f"📌 Sematan dilepas: {label}\n{UNDO_HINT}"
     if action == "done":
         if t.status == "done":
             return f"{label} memang sudah selesai."
@@ -553,7 +584,7 @@ def revert_task(s: Session, a: ActionLog) -> str | None:
     for col, value in (a.before_json or {}).items():
         if col == "due_date" and value:
             value = date.fromisoformat(value)
-        elif col in ("due_at", "completed_at") and value:
+        elif col in ("due_at", "completed_at", "pinned_at") and value:
             value = datetime.fromisoformat(value)
         setattr(t, col, value)
     status = {"open": "belum selesai", "done": "selesai", "cancelled": "dihapus"}.get(t.status, t.status)

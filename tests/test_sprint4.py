@@ -67,6 +67,7 @@ def tick(factory, now: datetime, adapter: FakeAdapter | None) -> list[str]:
 
 def add_task(factory, title: str, d: date | None, tm: time | None = None, **kw) -> int:
     no_remind = "remind_before_min" in kw and kw["remind_before_min"] is None
+    kw.setdefault("created_at", datetime(2026, 12, 1, tzinfo=UTC))  # jam sistem asli terus maju; tes memakai waktu tiruan
     with factory() as s:
         t = Task(title=title, due_date=d, status=kw.pop("status", "open"),
                  due_at=datetime.combine(d, tm, tzinfo=WIB).astimezone(UTC) if d and tm else None, **kw)

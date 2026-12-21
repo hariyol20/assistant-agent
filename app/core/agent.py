@@ -13,9 +13,10 @@ from collections.abc import Callable
 from datetime import date, datetime
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.codes import CODE_CATEGORIES, CODE_HELP, LOAN, MOVE, TODO, asks_codes, code_category, split_coded, strip_codes, unknown_code
+from app.codes import CODE_CATEGORIES, CODE_HELP, LOAN, MOVE, PIN, TODO, asks_codes, code_category, has_code, split_coded, strip_codes, unknown_code
 from app.config import Settings
 from app.errors import log_error
 from app.finance.fmt import WIB, rp, tgl, today_wib
@@ -64,6 +65,7 @@ from app.finance.service import (
 )
 from app.jobs import commands as job_commands
 from app.web import commands as web_commands
+from app.models import Task
 from app.llm.base import LLMError, LLMProvider, ToolCall, ToolSpec
 from app.tasks.parsing import (
     TASK_ACTIONS,
@@ -88,6 +90,7 @@ from app.tasks.service import (
     find_task_candidates,
     list_tasks,
     note_route,
+    pinned_lines,
     update_task,
 )
 from app.when import When, all_when, find_recurrence, parse_when
@@ -106,6 +109,8 @@ HELP = (
     '• cek: "sisa jatah harian berapa?", "bulan ini paling banyak habis buat apa?"\n'
     '• anggaran/siklus: "anggaran lain-lain jadi 700rb", "gaji masuk 5.729.000"\n'
     '• tabungan bulan ini lebih sedikit: "target tabungan 1,5jt" (siklus ini saja)\n'
+    '• sematkan tugas penting (diingatkan tiap pagi & malam): "sematkan tagih deposit kos", "tagih deposit kos @PIN", '
+    '"lepas pin ...", "pin" (daftar)\n'
     '• jatah makan harian (Rp50.000): "jatah harian 60rb"\n'
     '• pindah dari tabungan ke pos (jadi utang): "300rb @PINDAH @LAIN"\n'
     '• saldo: "saldo tabungan", "saldo tabungan awal 5jt" (tabungan sebelum pakai bot)\n'
@@ -650,6 +655,7 @@ def respond(
             or attachment_route(ctx, text)
             or saving_route(ctx, strip_codes(text))
             or move_route(ctx, text)
+            or pin_route(ctx, text)
             or daily_route(ctx, strip_codes(text))
             or target_route(ctx, text)
             or debt_route(ctx, strip_codes(text))
@@ -708,6 +714,41 @@ _CODED_INCOME_RE = re.compile(
     r"^(?:\+|(?:aku\s+|saya\s+)?(?:dapet|dapat|terima|diterima|dikasih|fee|honor|bonus|thr|pemasukan|transferan|"
     r"uang\s+(?:masuk|tambahan)|tambah(?:kan|in)?\s+(?:ke\s+)?(?:uang|jatah|anggaran))(?!\w))", re.I)
 _SALARY_RE = re.compile(r"(?<!\w)(gaji|gajian)(?!\w)", re.I)
+
+_PIN_RE = re.compile(r"^(?:tolong\s+)?(?:pin|sematkan|semat|sematin)\s+(?:tugas\s+)?(?P<t>.+?)[\s.!]*$", re.I)
+_UNPIN_RE = re.compile(
+    r"^(?:(?:lepas|copot|hapus|batalkan|cabut)\s+(?:pin|sematan)|unpin)\s+(?:tugas\s+)?(?P<t>.+?)[\s.!]*$", re.I)
+_PIN_LIST_RE = re.compile(
+    r"^(?:daftar\s+|lihat\s+|cek\s+)?(?:pin|sematan|yang\s+disematkan|tugas\s+(?:yang\s+)?disematkan|tugas\s+penting)"
+    r"[\s?.!]*$", re.I)
+
+
+def pin_route(ctx: Ctx, text: str) -> tuple[str, str] | None:
+    """"sematkan tagih deposit kos" / "lepas pin ..." / "pin" (daftar), tanpa LLM."""
+    plain = strip_codes(text)
+    if _PIN_LIST_RE.match(plain):
+        lines = pinned_lines(ctx.session, ctx.today)
+        return "list_tasks", "\n".join(lines) if lines else (
+            'Belum ada tugas yang disematkan. Mis. "sematkan tagih deposit kos" atau "tagih deposit kos @PIN".')
+    m = _UNPIN_RE.match(plain)
+    if m:
+        return "update_task", update_task(ctx, m.group("t"), "unpin")
+    m = _PIN_RE.match(plain)
+    if m and not has_code(text, PIN):
+        return "update_task", update_task(ctx, m.group("t"), "pin")
+    return None
+
+
+def pin_new_tasks(ctx: Ctx) -> str:
+    """Tugas yang baru dibuat pesan ini (ber-@PIN) langsung disematkan."""
+    s = ctx.session
+    new = list(s.scalars(select(Task).where(Task.source_msg_id == ctx.msg_id, Task.status == "open")))
+    for t in new:
+        t.pinned_at = ctx.now
+    s.flush()
+    return ("📌 Disematkan: " + ", ".join(t.title for t in new)
+            + ". Muncul di ringkasan pagi dan tinjauan malam sampai selesai.") if new else ""
+
 
 _REPAY_RE = re.compile(
     r"^(?P<verb>bayar|lunasi|cicil|balikin|kembalikan)\s+(?:utang|hutang)(?:\s+(?:ke\s+)?tabungan)?"
@@ -845,8 +886,14 @@ def code_route(ctx: Ctx, text: str) -> tuple[str, str] | None:
     replies: list[str] = []
     intents: list[str] = []
     drafts: list[Draft] = []
+    pin = has_code(text, PIN)
+    replies_pin: list[str] = []
     for seg, code in parts:
-        if code == TODO:
+        if code in (TODO, PIN):
+            if pin and re.match(r"(?:untuk\s+)?(?:yang|yg)\b", seg, re.I):  # "yang tagih deposit @PIN" = sematkan yang ada
+                target = re.sub(r"^(?:untuk\s+)?(?:yang|yg)\s+", "", seg, flags=re.I)
+                replies_pin.append(update_task(ctx, target, "pin"))
+                intents.append("update_task")
             continue
         category = CODE_CATEGORIES.get(code or "")
         if category and re.match(r"(?:untuk\s+)?(?:yang|yg)\b", seg, re.I):  # "yang bubur ayam @MKNMM" = koreksi pos
@@ -880,7 +927,9 @@ def code_route(ctx: Ctx, text: str) -> tuple[str, str] | None:
     if drafts:
         replies.append(propose_transactions(ctx, drafts))
         intents.append("add_transactions")
-    todo = ", ".join(seg for seg, code in parts if code == TODO)
+    todo = ", ".join(seg for seg, code in parts if code in (TODO, PIN)
+                     and not (pin and re.match(r"(?:untuk\s+)?(?:yang|yg)\b", seg, re.I)))
+    replies += replies_pin
     if todo:
         calls = rule_route(todo, today) or []
         if calls and calls[0].name in ("list_tasks", "update_task"):
@@ -889,6 +938,8 @@ def code_route(ctx: Ctx, text: str) -> tuple[str, str] | None:
         else:
             replies.append(_add_task(ctx, [], todo))
             intents.append("add_task")
+            if pin:
+                replies.append(pin_new_tasks(ctx))
     if not replies:
         return None
     return "+".join(dict.fromkeys(intents)), "\n\n".join(replies)
