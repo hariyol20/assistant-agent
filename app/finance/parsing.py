@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
+from app.when import _MONTH_RE_PART, DAY_INDEX, month_number
+
 # --- Nominal ----------------------------------------------------------------------
 
 _MULTIPLIER = {"": 1, "rb": 1000, "ribu": 1000, "k": 1000, "jt": 1_000_000, "juta": 1_000_000}
@@ -38,7 +40,8 @@ def _is_year(m: re.Match[str], value: int) -> bool:
         return False
     if re.match(r"-\d{1,2}(?!\d)", m.string[m.end():]):
         return True
-    return bool(_BEFORE_YEAR_RE.search(m.string[: m.start()]))
+    before = m.string[: m.start()]
+    return bool(_BEFORE_YEAR_RE.search(before) or re.search(r"(?<!\d)\d{1,2}/\d{1,2}/$", before))
 
 
 # Angka polos (tanpa Rp/akhiran) di bawah ini dianggap bukan uang ("2 porsi", "jam 10").
@@ -191,19 +194,48 @@ def parse_money(raw: str | None) -> int | None:
 
 _RELATIVE_DAYS = [
     (r"kemar[ie]n\s+lusa", -2),
-    (r"kemar[ie]n|kmrn|kmarin|kmren", -1),
+    (r"kemar[ie]n|kmrn|kmarin|kmren|semalam|semalem", -1),
     (r"hari\s+ini|tadi|barusan|td", 0),
     (r"besok|bsk|esok", 1),
     (r"lusa", 2),
 ]
+_AGO_WORDS = {"se": 1, "satu": 1, "dua": 2, "tiga": 3, "empat": 4, "lima": 5, "enam": 6, "tujuh": 7}
+# Kata sambung di depan tanggal ikut dibuang dari nama catatan: "pada tanggal 22 Des", "di hari kemarin".
 _DATE_RE = re.compile(
-    r"(?<![\w-])(?:"
+    r"(?<![\w/.,-])(?:(?:pada|di|untuk|utk|buat)\s+)?(?:hari\s+(?!ini(?!\w)|lalu(?!\w)))?(?:"
+    r"(?P<ago>\d{1,2}|" + "|".join(_AGO_WORDS) + r")\s*hari\s+(?:(?:yang|yg)\s+)?lalu"
+    # "minggu lalu" = pekan lalu, bukan hari Minggu ("hari minggu kemarin" tetap hari Minggu).
+    r"|(?P<dn>senin|selasa|rabu|kamis|jum'?at|sabtu|ahad|(?<=hari )minggu)\s+(?:kemar[ie]n|lalu)"
+    r"|(?:(?:"
     + "|".join(f"(?P<r{i}>{p})" for i, (p, _) in enumerate(_RELATIVE_DAYS))
-    + r"|(?:tgl|tanggal)\.?\s*(?P<day>\d{1,2})"
-    + r"|(?P<iso>\d{4}-\d{2}-\d{2})"
-    + r")(?![\w-])",
+    + r")(?:\s+(?:pagi|siang|sore|malam)(?!\w))?)"
+    r"|(?:tgl|tanggal)\.?\s*(?P<day>\d{1,2})"
+    r"(?:\s+(?P<tm>" + _MONTH_RE_PART + r")(?![a-z])(?:\s+(?P<ty>\d{4}))?"
+    r"|/(?P<tmm>\d{1,2})(?:/(?P<tyy>\d{2,4}))?)?"
+    r"|(?P<d2>\d{1,2})\s+(?P<m2>" + _MONTH_RE_PART + r")(?![a-z])(?:\s+(?P<y2>\d{4}))?"
+    r"|(?P<d3>\d{1,2})/(?P<m3>\d{1,2})(?:/(?P<y3>\d{2,4}))?"
+    r"|(?P<iso>\d{4}-\d{2}-\d{2})"
+    r")(?![\w/-])",
     re.IGNORECASE,
 )
+# Tanpa tahun, "22 des" dianggap tanggal lampau hanya bila paling lama segini; lebih jauh = rencana (to-do):
+# "bayar kos 20 jan" yang diketik 23 Desember berarti Januari depan, bukan 11 bulan lalu.
+BACKDATE_DAYS = 62
+
+
+def _calendar_date(day: int, month: int, year_text: str | None, today: date, prefer_past: bool) -> date | None:
+    """Tanggal yang menyebut bulan. Tanpa tahun: kejadian terakhirnya, asalkan masih dekat."""
+    year = int(year_text) if year_text else today.year
+    year += 2000 if year < 100 else 0
+    try:
+        value = date(year, month, day)
+        if year_text or not prefer_past:
+            return value
+        if value > today:
+            value = date(year - 1, month, day)
+    except ValueError:
+        return None
+    return value if (today - value).days <= BACKDATE_DAYS else None
 
 
 def _shift_month(d: date, months: int) -> tuple[int, int]:
@@ -216,33 +248,57 @@ class DateToken:
     start: int
     end: int
     value: date
+    named_month: bool = False  # "22 des", "22/12": tanggal yang menyebut bulan
 
 
 def find_dates(text: str, today: date, prefer_past: bool = True) -> list[DateToken]:
-    """Semua ungkapan tanggal di teks. "tgl 5" = tanggal 5 bulan ini; jika prefer_past
-    dan tanggal itu belum lewat, pakai bulan lalu (untuk mencatat pengeluaran)."""
+    """Semua ungkapan tanggal di teks: "kemarin", "2 hari lalu", "senin kemarin", "tgl 5", "22 des", "22/12".
+    "tgl 5" = tanggal 5 bulan ini; jika prefer_past dan tanggal itu belum lewat, pakai bulan lalu (untuk mencatat
+    pengeluaran)."""
     out = []
     for m in _DATE_RE.finditer(text):
+        g = m.groupdict()
         value: date | None = None
-        if m.group("iso"):
+        named = False
+        if g["iso"]:
             try:
-                value = date.fromisoformat(m.group("iso"))
+                value = date.fromisoformat(g["iso"])
             except ValueError:
                 value = None
-        elif m.group("day"):
-            day = int(m.group("day"))
+        elif g["ago"]:
+            ago = g["ago"].lower()
+            days = _AGO_WORDS.get(ago) or int(ago)
+            value = today - timedelta(days=days)
+        elif g["dn"]:
+            back = (today.weekday() - DAY_INDEX[g["dn"].lower().replace("'", "")]) % 7 or 7
+            value = today - timedelta(days=back)
+        elif g["day"] and (g["tm"] or g["tmm"]):
+            month = month_number(g["tm"]) if g["tm"] else int(g["tmm"])
+            value = _calendar_date(int(g["day"]), month or 0, g["ty"] or g["tyy"], today, prefer_past)
+            named = True
+        elif g["day"]:
+            day = int(g["day"])
             year, month = today.year, today.month
             if prefer_past and day > today.day:
                 year, month = _shift_month(today, -1)
             if 1 <= day <= calendar.monthrange(year, month)[1]:
                 value = date(year, month, day)
+        elif g["d2"]:
+            value = _calendar_date(int(g["d2"]), month_number(g["m2"]) or 0, g["y2"], today, prefer_past)
+            named = True
+        elif g["d3"]:
+            # "1/2 ekor" dan "3/4" adalah pecahan, "24/7" = buka terus: bukan tanggal.
+            plain_fraction = not g["y3"] and len(g["m3"]) == 1 and int(g["d3"]) <= 12
+            if not plain_fraction and f"{g['d3']}/{g['m3']}" != "24/7":
+                value = _calendar_date(int(g["d3"]), int(g["m3"]), g["y3"], today, prefer_past)
+                named = True
         else:
             for i, (_, offset) in enumerate(_RELATIVE_DAYS):
-                if m.group(f"r{i}"):
+                if g[f"r{i}"]:
                     value = today + timedelta(days=offset)
                     break
         if value is not None:
-            out.append(DateToken(m.start(), m.end(), value))
+            out.append(DateToken(m.start(), m.end(), value, named))
     return out
 
 
@@ -435,10 +491,28 @@ class ParsedItem:
     extra_amounts: list[int] = field(default_factory=list)
 
 
+# Kata perintah bukan bagian nama catatan: "tolong catat pengeluaran makan" -> "Makan".
+_RECORD_WORDS_RE = re.compile(
+    r"^(?:(?:tolong|mau|bisa|boleh|ada)\s+)*"
+    r"(?:(?:(?:catat(?:kan|in)?|catet(?:in)?|tambah(?:kan|in)?|masuk(?:kan|in)?|input(?:kan)?)\s+)?"
+    r"pengeluaran(?:ku)?(?!\w)|(?:catat(?:kan|in)?|catet(?:in)?)(?!\w))[\s:,\-]*",
+    re.IGNORECASE,
+)
+_FORGOT_RE = re.compile(r"(?<!\w)(?:(?:yang|yg)\s+)?lupa\s+(?:(?:di)?(?:catat|catet)|nyatat|nyatet|mencatat)(?!\w)", re.I)
+
+
 def clean_description(text: str) -> str:
-    t = re.sub(r"\s+", " ", text).strip(" ,.:-=")
+    t = re.sub(r"\s+", " ", _FORGOT_RE.sub(" ", text)).strip(" ,.:-=")
+    t = _RECORD_WORDS_RE.sub("", t).strip(" ,.:-=")
     t = _FILLER_RE.sub("", t).strip(" ,.:-=")
     return (t[:1].upper() + t[1:])[:100] if t else ""
+
+
+def strip_dates(text: str, today: date) -> str:
+    """Teks tanpa ungkapan tanggal (tanggalnya sudah disimpan terpisah, bukan bagian nama catatan)."""
+    for d in reversed(find_dates(text, today)):
+        text = text[: d.start] + " " + text[d.end :]
+    return text
 
 
 _HARD_SPLIT_RE = re.compile(r"[;\n]|(?<!\d),|,(?!\d)")

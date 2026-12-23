@@ -414,18 +414,22 @@ def reschedule_target(text_rest: str, today: date) -> bool:
     return w.time is not None or (w.date is not None and w.date > today)
 
 
-_PAST_MARK_RE = re.compile(r"(?<!\w)(?:tadi|td|barusan|kemar[ie]n|kmrn|udah|sudah|abis|habis)(?!\w)", re.I)
+_PAST_MARK_RE = re.compile(
+    r"(?<!\w)(?:tadi|td|barusan|kemar[ie]n|kmrn|semalam|semalem|hari\s+(?:(?:yang|yg)\s+)?lalu|udah|sudah|abis|habis)"
+    r"(?!\w)", re.I)
 
 
 def strong_task_signal(text: str, today: date) -> bool:
     """Pesan BERNOMINAL yang tetap to-do: "ingetin bayar kos 1,55jt tgl 20", "besok jam 10 bayar wifi 300rb".
     "tgl 5" (yang untuk keuangan berarti tanggal lalu) tidak dihitung sebagai sinyal to-do."""
-    from app.finance.parsing import parse_date as finance_date  # prefer_past=True
+    from app.finance.parsing import find_dates as finance_dates, parse_date as finance_date  # prefer_past=True
 
     if _ADD_KW_RE.match(text) or find_recurrence(text):
         return True
     if _PAST_MARK_RE.search(text):
         return False
+    if any(d.named_month and d.value < today for d in finance_dates(text, today)):
+        return False  # "22 des jam 12 makan 19k": catatan tanggal mundur, bukan pengingat tahun depan
     w = parse_when(text, today, prefer_past=False)
     if w.time is not None:
         return True

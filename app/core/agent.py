@@ -37,6 +37,7 @@ from app.finance.parsing import (
     parse_amount,
     parse_date,
     parse_items,
+    strip_dates,
     strip_fix_verb,
     yes_no,
 )
@@ -106,6 +107,7 @@ HELP = (
     '• jadwal: "hari ini ngapain aja?", "minggu ini ada apa?", "tugas yang belum selesai?"\n'
     '• ubah tugas: "meeting udah selesai", "pindahin meeting ke Jumat jam 2", "hapus tugas meeting"\n'
     '• catat uang: "makan siang 25rb, kopi 18k, parkir 2000"\n'
+    '• lupa catat kemarin? sebut tanggalnya: "kemarin makan 19rb", "tgl 22 kopi 8rb", "22 des parkir 2rb"\n'
     '• koreksi: "yang kopi tadi salah, harusnya 15rb" atau "undo"\n'
     '• kode unik (opsional): akhiri dengan @TODO, @KOSAN, @MKNMM, @TBG, atau @LAIN; ketik "kode unik"\n'
     '• cek: "sisa jatah harian berapa?", "bulan ini paling banyak habis buat apa?"\n'
@@ -158,7 +160,9 @@ To-do & jadwal:
 
 Keuangan:
 - amount_text: salin nominal PERSIS seperti ditulis pengguna ("25rb", "18k", "5.729.000").
-- date_text: salin ungkapan tanggal persis ("kemarin", "tadi", "tgl 5"); kosongkan jika tidak ada.
+- date_text: salin ungkapan tanggal persis ("kemarin", "tadi", "tgl 5", "22 Desember", "2 hari lalu");
+  kosongkan jika tidak ada.
+- Pengeluaran hari lalu yang baru dicatat sekarang tetap add_transactions, bukan add_task.
 - Satu pesan bisa berisi banyak transaksi: masukkan semuanya ke SATU panggilan add_transactions.
 - Kategori pilih dari daftar. Nabung = Tabungan. Bayar kos = Kos & Tempat Tinggal. Jajan/kopi dan lainnya = Lain-lain.
 - "kos udah dibayar belum?"/"tagihan kos kapan?" = get_budget_status category Kos & Tempat Tinggal.
@@ -430,7 +434,7 @@ def drafts_from_items(s: Session, items: list[Any], message: str, today: date) -
             amount = valid_amount(amount_text, message)
             if amount is None:
                 return None
-        desc = clean_description(str(raw.get("description") or "")) or "Pengeluaran"
+        desc = clean_description(strip_dates(str(raw.get("description") or ""), today)) or "Pengeluaran"
         tx_date = valid_date(raw.get("date_text"), message, today) or default_date
         if raw.get("type") == "income":
             kind = raw.get("income_kind")
@@ -683,6 +687,7 @@ def respond(
             or pin_route(ctx, text)
             or daily_route(ctx, strip_codes(text))
             or money_route(ctx, strip_codes(text))
+            or backdate_route(ctx, text)
             or target_route(ctx, text)
             or debt_route(ctx, strip_codes(text))
             or code_route(ctx, text)
@@ -834,6 +839,29 @@ def money_route(ctx: Ctx, text: str) -> tuple[str, str] | None:
     return None
 
 
+_FORGOT_ASK_RE = re.compile(
+    r"(?<!\w)(?:lupa\s+(?:(?:di)?(?:catat|catet)|nyatat|nyatet|mencatat)"
+    r"|(?:catat(?:kan|in)?|catet(?:in)?|mencatat|dicatat|tambah(?:kan|in)?|masuk(?:kan|in)?|input(?:kan)?)"
+    r"(?:\s+\w+)?\s+pengeluaran(?:ku)?)(?!\w)", re.I)
+_NOT_FORGOT_RE = re.compile(r"(?<!\w)(?:jangan\s+lupa|ingetin|ingatin|ingatkan|remind\w*|tugas|jadwal|agenda)(?!\w)", re.I)
+
+
+def backdate_route(ctx: Ctx, text: str) -> tuple[str, str] | None:
+    """"Bisa catat pengeluaran kemarin?" / "lupa catat makan": belum ada nominal, jadi jelaskan caranya.
+    Tanpa ini LLM bisa menjadikannya to-do."""
+    if (find_amounts(text) or has_code(text, TODO) or has_code(text, PIN)
+            or not _FORGOT_ASK_RE.search(text) or _NOT_FORGOT_RE.search(text)):
+        return None
+    if any(d.value > ctx.today for d in find_dates(text, ctx.today)):
+        return None
+    return "add_transactions", (
+        "Bisa. Sebut tanggalnya sekalian dengan isi dan nominalnya, misalnya:\n"
+        '• "kemarin makan 19rb @MKNMM"\n'
+        '• "tgl 22 sarapan 10rb, makan siang 20rb"\n'
+        '• "22 des parkir 2rb" atau "2 hari lalu bensin 30rb"'
+    )
+
+
 _DAILY_RE = re.compile(
     r"^(?:ubah\s+|ganti\s+|set\s+)?jatah\s+(?:harian|makan(?:\s+harian)?)(?:\s+(?:jadi|=))?\s+(?P<amt>.+?)[\s.!]*$", re.I)
 
@@ -927,6 +955,9 @@ def code_route(ctx: Ctx, text: str) -> tuple[str, str] | None:
     replies: list[str] = []
     intents: list[str] = []
     drafts: list[Draft] = []
+    # "kemarin makan 10k @MKNMM, parkir 2k @LAIN": satu tanggal lampau berlaku untuk semua bagian.
+    dates = {d.value for d in find_dates(strip_codes(text), today)}
+    past = next(iter(dates)) if len(dates) == 1 and min(dates) < today else None
     pin = has_code(text, PIN)
     replies_pin: list[str] = []
     for seg, code in parts:
@@ -955,6 +986,8 @@ def code_route(ctx: Ctx, text: str) -> tuple[str, str] | None:
             continue
         income = category is not None and _CODED_INCOME_RE.match(seg) is not None
         for it in parse_items(seg, today):
+            if past and not it.has_own_date:
+                it.tx_date = past
             if income:
                 drafts.append(Draft("income", it.amount, it.description, category, it.tx_date, "extra"))
                 if code == "TBG":  # masuk tabungan = sekalian disetor

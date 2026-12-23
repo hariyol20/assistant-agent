@@ -320,7 +320,11 @@ def _after_expense(ctx: Ctx, txs: list[Transaction]) -> list[str]:
     lines = link_payments(ctx, txs)
     cycle = current_cycle(s)
     st = compute_status(s, cycle, ctx.today) if cycle is not None else None
-    lines.append(_today_footer(ctx, st))
+    dates = sorted({tx.tx_date for tx in txs})
+    if dates and dates[-1] < ctx.today:  # catatan tanggal mundur: tampilkan total hari itu, bukan hari ini
+        lines += _past_footer(ctx, st, dates)
+    else:
+        lines.append(_today_footer(ctx, st))
     if st is not None:
         touched = {tx.category_id for tx in txs
                    if tx.category_id is not None and tx.deleted_at is None and tx.tx_date >= cycle.start_date}
@@ -474,6 +478,28 @@ def _saving_cover_text(st: "Status") -> str:
     left = cycle_target(st.cycle, "ideal") - st.from_saving
     return (f"🪣 {LAIN} lewat {rp(st.from_saving)} siklus ini → diambil dari tabungan "
             f"(sisa tabungan siklus ini {rp(left)}). Ini jadi utang yang dibayar siklus depan.")
+
+
+def _past_footer(ctx: Ctx, st: "Status | None", dates: list[date]) -> list[str]:
+    """Total per tanggal lampau yang tersentuh, plus pemberitahuan bila tanggalnya sebelum siklus ini."""
+    s = ctx.session
+    lines = []
+    for day in dates[:3]:
+        rows = s.execute(
+            select(Transaction.category_id, func.sum(Transaction.amount))
+            .join(Category, Transaction.category_id == Category.id)
+            .where(_live_expense(), Transaction.tx_date == day, Category.kind == "variable")
+            .group_by(Transaction.category_id)
+        ).all()
+        line = f"📅 Total {tgl(day)}: {rp(sum(int(total) for _, total in rows))}"
+        if st is not None and st.makan_id is not None:
+            meals = sum(int(total) for cid, total in rows if cid == st.makan_id)
+            line += f" | Sisa jatah makan hari itu: {_left_text(st.day_allowance - meals)}"
+        lines.append(line)
+    if st is not None and dates[0] < st.cycle.start_date:
+        lines.append(f"ℹ️ Tanggal sebelum {tgl(st.cycle.start_date)} masuk siklus sebelumnya, "
+                     "jadi nggak mengurangi anggaran siklus ini.")
+    return lines
 
 
 def _today_footer(ctx: Ctx, st: "Status | None" = None) -> str:

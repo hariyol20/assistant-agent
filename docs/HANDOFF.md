@@ -811,6 +811,20 @@ karakter deskripsi yang dilihat. Perbaikan di `app/jobs/score.py`:
   (sama dengan kartu dashboard), sisa tiap pos, saldo tabungan, utang. Status anggaran umum kini memuat baris "💵 Uang saat ini".
 - Tes: `tests/test_money_answers.py`.
 
+## 11ff. Mencatat pengeluaran yang lupa di hari sebelumnya (23 Des 2026; tanpa migrasi)
+- Sebab keluhan: parser tanggal keuangan cuma kenal "kemarin"/"tgl N". "22 des"/"22/12" terbaca `when.py` sebagai tahun depan,
+  jadi dianggap to-do. Log 23 Des: "tanggal 22 Desember 2026" tercatat dengan nama "Warteg pada Desember 2026".
+- `finance/parsing.find_dates` kini juga: "22 des [2026]", "22/12[/2026]", "tanggal 22 Desember", "N hari lalu", "semalam",
+  "senin kemarin"/"senin lalu". "1/2", "24/7", "minggu lalu" bukan tanggal.
+- Tanpa tahun, tanggal yang menyebut bulan dianggap lampau hanya bila paling lama 62 hari (`BACKDATE_DAYS`); lebih jauh =
+  rencana (to-do), mis. "bayar kos 20 jan" di bulan Desember.
+- Kata perintah ("catat pengeluaran", "yang lupa dicatat") dan tanggal dibuang dari nama catatan. Satu tanggal lampau berlaku
+  untuk semua bagian berkode dalam satu pesan.
+- Balasan catatan tanggal mundur menampilkan "📅 Total <tanggal> | Sisa jatah makan hari itu" (bukan "hari ini"), plus
+  pemberitahuan bila tanggalnya sebelum siklus berjalan.
+- `backdate_route` (sebelum LLM): "catat pengeluaran kemarin" / "lupa catat makan" tanpa nominal -> dijelaskan caranya.
+- Tes: `tests/test_backdate.py`.
+
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
 - Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python
