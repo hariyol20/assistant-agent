@@ -825,6 +825,15 @@ karakter deskripsi yang dilihat. Perbaikan di `app/jobs/score.py`:
 - `backdate_route` (sebelum LLM): "catat pengeluaran kemarin" / "lupa catat makan" tanpa nominal -> dijelaskan caranya.
 - Tes: `tests/test_backdate.py`.
 
+## 11gg. Nominal susulan untuk perintah berkode, dan pesan "belum ada lowongan" (23 Des 2026; tanpa migrasi)
+- "sarapan somay @mknmm" lalu "10K" dulu tercatat "Pengeluaran (Lain-lain)": `code_route` bertanya tanpa menyimpan
+  pertanyaan. Sekarang memakai pending `clarify_amount` (yang sudah bernominal tetap langsung tercatat). Kecuali pemasukan
+  @TBG tanpa nominal: tetap diminta ketik ulang.
+- Jawaban nominal yang memuat kode dan teks lain ("parkir 2rb @LAIN") = perintah baru; "10rb @LAIN" = jawaban, pos ikut kode.
+- `no_match_text` hanya menghitung calon yang belum dikirim (syarat sama dengan digest), jadi lowongan kemarin tidak
+  muncul lagi sebagai "skor tertinggi" di atas batas kirim.
+- Tes: `tests/test_codes.py`, `tests/test_sprint5.py`.
+
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
 - Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python

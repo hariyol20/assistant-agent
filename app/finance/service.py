@@ -16,6 +16,7 @@ from sqlalchemy import case, delete, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
+from app.codes import code_category, strip_codes
 from app.finance.cycle import CycleDays, cycle_days
 from app.finance.fmt import pct, rp, rp_round, tgl, today_wib
 from app.finance.parsing import (
@@ -1314,10 +1315,16 @@ def resolve_pending(ctx: Ctx, text: str) -> PendingOutcome:
 
     if kind == "clarify_amount":
         drafts = [Draft.from_json(d) for d in payload["drafts"]]
-        amounts = find_amounts(text)
-        amount = parse_amount(text) or (amounts[0].value if len(amounts) == 1 else None)
+        plain = strip_codes(text)
+        coded = plain != text
+        if coded and parse_amount(plain) is None:  # "kopi 5rb @LAIN" = perintah baru, bukan jawaban nominal
+            return PendingOutcome(False, dropped=True)
+        amounts = find_amounts(plain)
+        amount = parse_amount(plain) or (amounts[0].value if len(amounts) == 1 else None)
         if amount is not None:
             drafts[payload["index"]].amount = amount
+            if coded and drafts[payload["index"]].type == "expense" and code_category(text):
+                drafts[payload["index"]].category = code_category(text)
             return PendingOutcome(True, "add_transactions", propose_transactions(ctx, drafts))
         if answer == "no":
             return PendingOutcome(True, "cancel", "Oke, nggak jadi dicatat.")

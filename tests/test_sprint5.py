@@ -361,6 +361,14 @@ def test_pesan_belum_ada_yang_cocok_sekali_sehari(session_factory, box):
     assert "Belum ada lowongan baru yang cocok" in msg2
 
 
+def test_pesan_belum_ada_tidak_menghitung_yang_sudah_dikirim(session_factory, box):
+    _sources_ran(session_factory)
+    scored(session_factory, n=1, base=75)
+    tick(session_factory, w(7, 8, 8), box)  # terkirim di digest Senin
+    [msg] = [m for m in tick(session_factory, w(8, 8, 8), box) if m.startswith("💼")]
+    assert "skor tertinggi" not in msg and "belum ada lowongan baru yang lolos saringan" in msg
+
+
 def test_pesan_belum_ada_tidak_menghalangi_digest_siang(session_factory, box):
     _sources_ran(session_factory)
     [none_msg] = [m for m in tick(session_factory, w(7, 8, 8), box) if m.startswith("💼")]

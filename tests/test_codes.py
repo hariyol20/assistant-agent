@@ -90,8 +90,48 @@ def test_beberapa_kode_dan_tugas_dalam_satu_pesan(session_factory, talk):
 
 def test_kode_tanpa_nominal_ditanya(session_factory, talk):
     reply = talk("makan siang @MKNMM")
-    assert "nominalnya berapa" in reply and "@MKNMM" in reply
+    assert "Makan siang berapa nominalnya?" in reply
     assert money(session_factory) == [] and todos(session_factory) == []
+
+
+def test_jawaban_nominal_susulan_masuk_ke_perintah_berkode(session_factory, talk):
+    talk("sarapan somay @mknmm")
+    reply = talk("10K")
+    assert "Sarapan somay: Rp10.000 (Makan & Minum)" in reply
+    assert [(c, a) for _, c, a in money(session_factory)] == [("Makan & Minum", 10_000)]
+
+
+def test_yang_bernominal_tercatat_dulu_lalu_sisanya_ditanya(session_factory, talk):
+    reply = talk("parkir 2rb @LAIN, somay @MKNMM")
+    assert "Somay berapa nominalnya?" in reply and len(money(session_factory)) == 1
+    talk("10rb")
+    assert [(c, a) for _, c, a in money(session_factory)] == [("Lain-lain", 2_000), ("Makan & Minum", 10_000)]
+
+
+def test_dua_tanpa_nominal_ditanya_satu_per_satu(session_factory, talk):
+    assert "Somay berapa" in talk("somay @MKNMM, parkir @LAIN")
+    assert "Parkir berapa" in talk("10rb")
+    talk("2rb")
+    assert [(c, a) for _, c, a in money(session_factory)] == [("Makan & Minum", 10_000), ("Lain-lain", 2_000)]
+
+
+def test_tanggal_mundur_tetap_saat_nominal_menyusul(session_factory, talk):
+    talk("kemarin somay @MKNMM")
+    reply = talk("10rb")
+    assert "Somay: Rp10.000" in reply and "📅 Total" in reply
+
+
+def test_perintah_berkode_baru_tidak_dianggap_jawaban_nominal(session_factory, talk):
+    talk("somay @MKNMM")
+    reply = talk("parkir 2rb @LAIN")
+    assert "kuanggap batal" in reply and "Parkir: Rp2.000" in reply
+    assert [(c, a) for _, c, a in money(session_factory)] == [("Lain-lain", 2_000)]
+
+
+def test_jawaban_nominal_dengan_kode_mengikuti_kodenya(session_factory, talk):
+    talk("somay @MKNMM")
+    talk("10rb @LAIN")
+    assert [(c, a) for _, c, a in money(session_factory)] == [("Lain-lain", 10_000)]
 
 
 def test_kode_untuk_koreksi_tidak_menambah(session_factory, talk):

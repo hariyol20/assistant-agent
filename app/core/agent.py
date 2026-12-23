@@ -23,6 +23,7 @@ from app.finance.fmt import WIB, rp, tgl, today_wib
 from app.finance.parsing import (
     DEFAULT_CATEGORY,
     MEAL_CATEGORY,
+    ParsedItem,
     clean_description,
     find_amounts,
     find_dates,
@@ -47,6 +48,7 @@ from app.finance.service import (
     PERIODS,
     Changes,
     debt_report,
+    get_pending,
     mark_as_loan,
     money_report,
     move_from_saving,
@@ -955,6 +957,7 @@ def code_route(ctx: Ctx, text: str) -> tuple[str, str] | None:
     replies: list[str] = []
     intents: list[str] = []
     drafts: list[Draft] = []
+    missing: list[Draft] = []  # bagian berkode yang belum menyebut nominal
     # "kemarin makan 10k @MKNMM, parkir 2k @LAIN": satu tanggal lampau berlaku untuk semua bagian.
     dates = {d.value for d in find_dates(strip_codes(text), today)}
     past = next(iter(dates)) if len(dates) == 1 and min(dates) < today else None
@@ -980,27 +983,41 @@ def code_route(ctx: Ctx, text: str) -> tuple[str, str] | None:
                 replies.append(mark_as_loan(ctx, found[0]))
                 intents.append("edit_transaction")
                 continue
-        if not find_amounts(seg):
+        income = category is not None and _CODED_INCOME_RE.match(seg) is not None
+        priced = bool(find_amounts(seg))
+        if priced:
+            items = parse_items(seg, today)
+        elif income and code == "TBG":  # dua catatan sekaligus (masuk + setor): minta ketik ulang lengkap
             replies.append(f'"{seg}" nominalnya berapa? Contoh: "{seg.lower()} 10rb @{code}".')
             intents.append("add_transactions")
             continue
-        income = category is not None and _CODED_INCOME_RE.match(seg) is not None
-        for it in parse_items(seg, today):
+        else:  # tanpa nominal: satu catatan yang nominalnya ditanyakan
+            own = find_dates(seg, today)
+            name = clean_description(strip_dates(seg, today)) or "Pengeluaran"
+            items = [ParsedItem(name, None, None, own[0].value if own else today, bool(own))]
+        target = drafts if priced else missing
+        for it in items:
             if past and not it.has_own_date:
                 it.tx_date = past
             if income:
-                drafts.append(Draft("income", it.amount, it.description, category, it.tx_date, "extra"))
+                target.append(Draft("income", it.amount, it.description, category, it.tx_date, "extra"))
                 if code == "TBG":  # masuk tabungan = sekalian disetor
-                    drafts.append(Draft("expense", it.amount, f"Setor: {it.description}", category, it.tx_date))
+                    target.append(Draft("expense", it.amount, f"Setor: {it.description}", category, it.tx_date))
                 continue
             if code == LOAN:
-                drafts.append(Draft("loan", it.amount, it.description, None, it.tx_date))
+                target.append(Draft("loan", it.amount, it.description, None, it.tx_date))
                 continue
             name = category or guess_category(it.description) or DEFAULT_CATEGORY
-            drafts.append(Draft("expense", it.amount, it.description, name, it.tx_date))
+            target.append(Draft("expense", it.amount, it.description, name, it.tx_date))
     if drafts:
         replies.append(propose_transactions(ctx, drafts))
         intents.append("add_transactions")
+    if missing:
+        intents.append("add_transactions")
+        if get_pending(ctx) is None:  # bertanya sambil MENGINGAT, jadi balasan "10k" cukup
+            replies.append(propose_transactions(ctx, missing))
+        else:
+            replies += [f'"{d.description}" nominalnya berapa? Ketik ulang lengkap dengan nominalnya.' for d in missing]
     todo = ", ".join(seg for seg, code in parts if code in (TODO, PIN)
                      and not (pin and re.match(r"(?:untuk\s+)?(?:yang|yg)\b", seg, re.I)))
     replies += replies_pin

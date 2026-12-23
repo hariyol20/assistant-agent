@@ -136,11 +136,14 @@ def build_digest(s: Session, now: datetime) -> str | None:
 
 
 def no_match_text(s: Session, now: datetime) -> str:
-    """Pengganti digest saat tidak ada lowongan cocok: supaya diam berarti "memang belum ada", bukan "bot rusak"."""
+    """Pengganti digest saat tidak ada lowongan cocok: supaya diam berarti "memang belum ada", bukan "bot rusak".
+    Yang dihitung hanya calon yang belum pernah dikirim (syarat sama dengan digest), supaya lowongan kemarin
+    tidak muncul lagi sebagai "skor tertinggi" di atas batas kirim."""
     since = now - timedelta(hours=24)
     scored, best = s.execute(
         select(func.count(), func.max(JobListing.match_score)).where(
-            JobListing.stage == "scored", JobListing.found_at >= since)
+            JobListing.stage == "scored", JobListing.found_at >= since, JobListing.status == "new",
+            JobListing.digest_date.is_(None), _fresh(s, today_wib(now), get_profile(s)))
     ).one()
     filtered = s.scalar(select(func.count()).select_from(JobListing).where(
         JobListing.stage == "filtered", JobListing.found_at >= since)) or 0
