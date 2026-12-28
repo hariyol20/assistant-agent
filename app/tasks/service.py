@@ -336,31 +336,33 @@ _STOP = {
 _UNDATED_RE = re.compile(r"(?<!\w)tanpa\s+(?:tanggal|tgl)(?!\w)", re.IGNORECASE)
 
 
-def _target_words(target: str, today: date) -> tuple[list[str], date | None]:
+def _target_words(target: str, today: date) -> tuple[list[str], set[date]]:
     """Kata kunci judul + tanggal (bila target menyebut tanggal: "meeting besok"). Judul yang hanya
-    angka ("2") tetap dipakai sebagai kata kunci."""
+    angka ("2") tetap dipakai sebagai kata kunci. "24 Desember" yang sudah lewat bisa berarti tugas lewat
+    (bukan cuma tahun depan), jadi kedua tanggalnya dicari."""
     w = parse_when(target, today, prefer_past=False)
     text = target
     for st, en in sorted(w.spans, reverse=True):
         text = text[:st] + " " + text[en:]
     words = [x for x in re.findall(r"\w+", normalize(text)) if (len(x) >= 2 or x.isdigit()) and x not in _STOP]
-    return words, w.date
+    past = parse_when(target, today, prefer_past=True).date
+    return words, {d for d in (w.date, past) if d is not None}
 
 
 def find_task_candidates(s: Session, target: str, today: date, statuses: tuple[str, ...]) -> list[Task]:
     # "2 (tanpa tanggal)": penanda yang dipakai daftar bot untuk tugas tanpa tanggal.
     undated = bool(_UNDATED_RE.search(target))
-    words, on_date = _target_words(_UNDATED_RE.sub(" ", target), today)
+    words, on_dates = _target_words(_UNDATED_RE.sub(" ", target), today)
     base = select(Task).where(
         Task.status.in_(statuses),
         or_(Task.due_date.is_(None), Task.due_date >= today - timedelta(days=60)),
     )
-    if on_date is not None:
-        base = base.where(Task.due_date == on_date)
+    if on_dates:
+        base = base.where(Task.due_date.in_(on_dates))
     elif undated:
         base = base.where(Task.due_date.is_(None))
     if not words:
-        if on_date is None and not undated:
+        if not on_dates and not undated:
             return []
         return sorted(s.scalars(base), key=_sort_key)
     hits = list(s.scalars(base.where(*[Task.title.icontains(w, autoescape=True) for w in words])))

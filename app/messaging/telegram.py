@@ -18,6 +18,7 @@ API_BASE = "https://api.telegram.org"
 MAX_MESSAGE_LEN = 4096
 MAX_CAPTION_LEN = 1024
 MAX_RETRY_WAIT_SECONDS = 5.0  # 429 dengan retry_after lebih lama: menyerah, jangan habiskan durasi fungsi
+CONNECT_ATTEMPTS, CONNECT_RETRY_SECONDS = 3, 1.0  # gagal tersambung: balasan jangan langsung hilang
 SECRET_HEADER = "x-telegram-bot-api-secret-token"
 SECRET_TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{1,256}")
 
@@ -117,6 +118,22 @@ class TelegramAdapter(MessagingAdapter):
             )
         ]
 
+    def _post(self, method: str, url: str, params: dict[str, Any], files: dict[str, Any] | None) -> httpx.Response:
+        """Hanya gagal TERSAMBUNG (permintaan belum sampai ke Telegram) yang dicoba lagi; gagal setelah
+        terkirim tidak, supaya pesan tidak dobel."""
+        for attempt in range(CONNECT_ATTEMPTS):
+            try:
+                if files:
+                    return self._client.post(url, data=params, files=files, timeout=30.0)
+                return self._client.post(url, json=params)
+            except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+                if attempt == CONNECT_ATTEMPTS - 1:
+                    raise TelegramError(f"{method}: {type(exc).__name__}") from None
+                self._sleep(CONNECT_RETRY_SECONDS)
+            except httpx.HTTPError as exc:
+                raise TelegramError(f"{method}: {type(exc).__name__}") from None
+        raise TelegramError(f"{method}: gagal tersambung")  # pragma: no cover
+
     def call(self, method: str, params: dict[str, Any], files: dict[str, Any] | None = None) -> Any:
         """Panggil Bot API. Hormati 429 (retry_after) dengan satu kali coba ulang singkat.
         `files` (httpx): kirim multipart/form-data, `params` menjadi field form."""
@@ -124,13 +141,7 @@ class TelegramAdapter(MessagingAdapter):
             raise TelegramError("TELEGRAM_BOT_TOKEN belum diisi")
         url = f"{API_BASE}/bot{self._token}/{method}"
         for attempt in range(2):
-            try:
-                if files:
-                    response = self._client.post(url, data=params, files=files, timeout=30.0)
-                else:
-                    response = self._client.post(url, json=params)
-            except httpx.HTTPError as exc:
-                raise TelegramError(f"{method}: {type(exc).__name__}") from None
+            response = self._post(method, url, params, files)
             try:
                 data = response.json()
             except ValueError:

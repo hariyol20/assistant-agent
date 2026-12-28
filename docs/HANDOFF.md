@@ -834,6 +834,14 @@ karakter deskripsi yang dilihat. Perbaikan di `app/jobs/score.py`:
   muncul lagi sebagai "skor tertinggi" di atas batas kirim.
 - Tes: `tests/test_codes.py`, `tests/test_sprint5.py`.
 
+## 11hh. Dari log 24-27 Des (28 Des 2026; tanpa migrasi)
+- 27 Des 19.05 balasan hilang (`sendMessage: ConnectError`). `TelegramAdapter._post` mengulang sampai 3x HANYA untuk gagal
+  tersambung (ConnectError/ConnectTimeout); gagal sesudah terkirim tidak diulang supaya tidak dobel.
+- "Tugas tanggal 24 Desember dihapus" tidak ketemu karena dibaca 2027: pencarian tugas memakai kedua bacaan tanggal
+  (ke depan dan ke belakang).
+- "@ mknmm" (satu spasi) diterima sebagai kode.
+- Tes: `tests/test_log_dec28.py`.
+
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
 - Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python

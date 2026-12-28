@@ -799,7 +799,7 @@ _TARGET_RE = re.compile(
 _MOVE_RE = re.compile(
     r"^(?:tolong\s+)?(?:pindah(?:kan|in)?|ambil(?:kan)?|tarik)\s+(?P<amt>.+?)\s+dari\s+tabungan"
     r"(?:\s+(?:ke|buat|untuk)\s+(?:uang\s+|pos\s+|kategori\s+)?(?P<pos>.+?))?[\s.!]*$", re.I)
-_MOVE_CODE_RE = re.compile(r"(?<![A-Za-z_/@.])@" + MOVE + r"(?![\w@])", re.I)
+_MOVE_CODE_RE = re.compile(r"(?<![A-Za-z_/@.])@[ \t]?" + MOVE + r"(?![\w@])", re.I)
 
 
 def move_route(ctx: Ctx, text: str) -> tuple[str, str] | None:
