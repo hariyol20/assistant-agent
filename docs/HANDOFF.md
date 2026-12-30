@@ -842,6 +842,13 @@ karakter deskripsi yang dilihat. Perbaikan di `app/jobs/score.py`:
 - "@ mknmm" (satu spasi) diterima sebagai kode.
 - Tes: `tests/test_log_dec28.py`.
 
+## 11ii. Dari log 28-29 Des (30 Des 2026; tanpa migrasi)
+- "Warteg Tj (telur bulet, tahu, bakwan, sayur ) 17k" dipecah per koma. Isi kurung tanpa nominal tidak dipecah
+  (`parsing._mask_brackets`); hasil LLM yang memecahnya digabung lagi.
+- Jawaban "digabung"/"semua"/"total 17k" saat ditanya nominal menyatukan semua draf pengeluaran jadi satu catatan.
+- "daftar KPP Mining" tersimpan "KPP Mining" (kata dibuang LLM): `_keep_verb` mengambilnya lagi dari pesan.
+- Tes: `tests/test_log_dec30.py`.
+
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
 - Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python

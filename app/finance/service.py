@@ -221,7 +221,8 @@ def propose_transactions(ctx: Ctx, drafts: list[Draft]) -> str:
     for i, d in enumerate(drafts):
         if d.amount is None:
             set_pending(ctx, "clarify_amount", {"drafts": [x.to_json() for x in drafts], "index": i})
-            return f"{d.description} berapa nominalnya?"
+            hint = ' Kalau satu harga untuk semua, balas "total 17rb".' if len(drafts) > 1 else ""
+            return f"{d.description} berapa nominalnya?{hint}"
     threshold = setting_int(ctx.session, "big_amount_threshold", 5_000_000)
     big = [d for d in drafts if (d.amount or 0) > threshold]
     payload = {"drafts": [d.to_json() for d in drafts]}
@@ -1295,6 +1296,16 @@ class PendingOutcome:
     dropped: bool = False  # ada pertanyaan tertunda yang dianggap batal
 
 
+_COMBINE_RE = re.compile(
+    r"(?<!\w)(?:(?:di)?gabung(?:in|kan)?|semua(?:nya)?|total(?:nya)?|jadi\s+satu)(?!\w)", re.I)
+
+
+def _combined(drafts: list[Draft], amount: int) -> Draft:
+    named = next((d.category for d in drafts if d.category and d.category != DEFAULT_CATEGORY), drafts[0].category)
+    name = ", ".join(d.description for d in drafts)[:100]
+    return Draft("expense", amount, name, named, drafts[0].tx_date)
+
+
 def resolve_pending(ctx: Ctx, text: str) -> PendingOutcome:
     pending = get_pending(ctx)
     if pending is None:
@@ -1321,6 +1332,11 @@ def resolve_pending(ctx: Ctx, text: str) -> PendingOutcome:
             return PendingOutcome(False, dropped=True)
         amounts = find_amounts(plain)
         amount = parse_amount(plain) or (amounts[0].value if len(amounts) == 1 else None)
+        if len(drafts) > 1 and _COMBINE_RE.search(plain) and all(d.type == "expense" for d in drafts):
+            priced = [d.amount for d in drafts if d.amount is not None]
+            total = amount if amount is not None else priced[0] if len(priced) == 1 else None
+            if total is not None:  # "semuanya digabung jadi 17k" = satu catatan
+                return PendingOutcome(True, "add_transactions", propose_transactions(ctx, [_combined(drafts, total)]))
         if amount is not None:
             drafts[payload["index"]].amount = amount
             if coded and drafts[payload["index"]].type == "expense" and code_category(text):

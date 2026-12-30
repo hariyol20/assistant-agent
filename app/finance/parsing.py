@@ -505,6 +505,7 @@ def clean_description(text: str) -> str:
     t = re.sub(r"\s+", " ", _FORGOT_RE.sub(" ", text)).strip(" ,.:-=")
     t = _RECORD_WORDS_RE.sub("", t).strip(" ,.:-=")
     t = _FILLER_RE.sub("", t).strip(" ,.:-=")
+    t = re.sub(r"\(\s+", "(", re.sub(r"\s+\)", ")", t))
     return (t[:1].upper() + t[1:])[:100] if t else ""
 
 
@@ -519,10 +520,27 @@ _HARD_SPLIT_RE = re.compile(r"[;\n]|(?<!\d),|,(?!\d)")
 _JOINER_RE = re.compile(r"\s+(?:dan|sama|terus|\+)\s+", re.IGNORECASE)
 
 
+_BRACKET_RE = re.compile(r"\([^()]*\)")
+
+
+def _mask_brackets(text: str) -> str:
+    """Isi kurung tanpa nominal ditutup (panjang sama): "warteg (telur, tahu) 17k" tidak dipecah di dalamnya."""
+    return _BRACKET_RE.sub(lambda m: m.group(0) if find_amounts(m.group(0)) else "_" * len(m.group(0)), text)
+
+
+def _split_items(text: str) -> list[str]:
+    parts, last = [], 0
+    for m in _SPLIT_RE.finditer(_mask_brackets(text)):
+        parts.append(text[last : m.start()])
+        last = m.end()
+    return parts + [text[last:]]
+
+
 def _is_one_item(text: str) -> bool:
     """Tepat satu nominal, ada "+"/"dan"/"sama", dan tidak ada koma/titik koma/baris baru."""
-    return (len(find_amounts(text)) == 1 and _JOINER_RE.search(text) is not None
-            and _HARD_SPLIT_RE.search(text) is None)
+    masked = _mask_brackets(text)
+    return (len(find_amounts(text)) == 1 and _JOINER_RE.search(masked) is not None
+            and _HARD_SPLIT_RE.search(masked) is None)
 
 
 def parse_items(text: str, today: date) -> list[ParsedItem]:
@@ -531,7 +549,7 @@ def parse_items(text: str, today: date) -> list[ParsedItem]:
     default_date = message_dates[0].value if len(message_dates) == 1 else today
     items: list[ParsedItem] = []
     # "ayam goreng + nasi 26k": satu nominal untuk beberapa nama = satu catatan (bukan dua item, satu tanpa nominal).
-    segments = [text] if _is_one_item(text) else _SPLIT_RE.split(text)
+    segments = [text] if _is_one_item(text) else _split_items(text)
     for segment in segments:
         if not segment or not segment.strip():
             continue

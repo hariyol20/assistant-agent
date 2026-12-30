@@ -455,8 +455,9 @@ def drafts_from_items(s: Session, items: list[Any], message: str, today: date) -
     with_amount = sum(1 for d in drafts if d.amount is not None)
     if drafts and with_amount < len(find_amounts(message)):
         return None  # LLM melewatkan item: pakai pemecah kode
-    if len(drafts) > 1 and with_amount == 1 and len(find_amounts(message)) == 1 and _is_one_item(message):
-        # "ayam goreng + nasi 26k": satu nominal untuk dua nama = satu catatan
+    if len(drafts) > 1 and with_amount == 1 and len(find_amounts(message)) == 1 and (
+            _is_one_item(message) or ("(" in message and len(parse_items(message, today)) == 1)):
+        # "ayam goreng + nasi 26k", "warteg (tahu, bakwan) 17k": satu nominal untuk beberapa nama = satu catatan
         paid = next(d for d in drafts if d.amount is not None)
         paid.description = " + ".join(d.description for d in drafts)
         return [paid]
@@ -502,6 +503,16 @@ def valid_when(date_text: Any, time_text: Any, message: str, today: date) -> Whe
     return w
 
 
+def _keep_verb(title: str, message: str) -> str:
+    """LLM kadang membuang kata kerja di depan judul ("daftar KPP Mining" -> "KPP Mining", dikira minta daftar):
+    ambil lagi dari pesan bila persis mendahului judulnya."""
+    if not title:
+        return title
+    m = re.search(rf"(?<!\w)(?:daftar(?:in|kan)?|bayar|beli|kirim|isi|cek|batal(?:in|kan)?)\s+{re.escape(title)}(?!\w)",
+                  message, re.I)
+    return (m.group(0)[:1].upper() + m.group(0)[1:]) if m else title
+
+
 def task_drafts_from_items(items: list[Any], message: str, now_wib: datetime) -> list[TaskDraft] | None:
     """Item add_task dari LLM -> TaskDraft. None = ada yang tidak sah (pakai parse_tasks)."""
     today = now_wib.date()
@@ -510,7 +521,7 @@ def task_drafts_from_items(items: list[Any], message: str, now_wib: datetime) ->
     for raw in items:
         if not isinstance(raw, dict):
             return None
-        title = clean_title(str(raw.get("title") or ""))
+        title = _keep_verb(clean_title(str(raw.get("title") or "")), message)
         w = valid_when(raw.get("date_text"), raw.get("time_text"), message, today)
         if not title or w is None:
             return None
