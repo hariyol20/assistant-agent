@@ -2,9 +2,9 @@
 tanpa CDN (CSP default-src 'none'): ikon SVG ditulis inline; font Fredoka (judul, angka) dan Noto Sans (isi)
 disajikan server ini sendiri lewat /dashboard/font/ (app/web/static/fonts).
 
-Gaya mengikuti rancangan "UI dashboard Moderen": latar krem hangat, panel pastel (butter, mint, peach,
-lavender, rose) dan kobalt sebagai warna utama, sudut sangat membulat, navigasi berbentuk pil. Mode gelap
-memakai versi pastel yang diredam (charcoal hangat, bukan hitam pekat) supaya tetap lembut di mata.
+Gaya "bento hangat" (pilihan pengguna 31 Des 2026): latar krem, kartu putih dengan bayangan lembut, kobalt
+sebagai warna utama. Warna pastel (butter, mint, peach, lavender, rose) hanya dipakai pada kotak ikon sebagai
+penanda jenis, bukan latar kartu. Mode gelap memakai charcoal hangat, bukan hitam pekat.
 
 Semua nilai dari database harus lewat `escape` sebelum masuk HTML. Komponen yang menerima teks biasa
 meng-escape sendiri; parameter berakhiran `_html` berisi HTML yang sudah aman.
@@ -20,16 +20,18 @@ from app.finance.fmt import WIB, tgl
 TONES = ("butter", "mint", "peach", "lavender", "rose", "cobalt")
 
 _LIGHT = """color-scheme:light;
---body-track:0em;--page:#faf6ee;--surface:#fffefb;--soft:#f4efe4;--soft2:#ebe4d3;--ink:#1c1d26;--ink2:#555869;--line:#e6dfcf;--axis:#bdb6a5;
---accent:#1e40af;--accent-text:#1e40af;--accent-soft:#dde1ff;--link:#1e40af;
+--body-track:0em;--page:#f7f3ea;--surface:#fffefb;--soft:#f4f0e6;--soft2:#ebe4d3;--ink:#1c1d26;--ink2:#555869;--line:#e8e1d0;--axis:#bdb6a5;
+--accent:#2447c4;--accent-text:#1e40af;--accent-soft:#e4e8ff;--link:#1e40af;
+--bar:#7f8fda;--grad:linear-gradient(140deg,#1e40af,#3b3fbf 70%,#5b46c9);
 --butter:#fcf0a6;--mint:#c6efd2;--peach:#fcdcba;--lavender:#e7dbfa;--rose:#f8d5e6;--cobalt:#1e40af;
 --s1:#1e40af;--s2:#c2572a;--s3:#15803d;--rest:#cdc6b5;--track:#e9e2d1;
 --good:#15803d;--warn:#b45309;--crit:#ba1a1a;
 --warn-soft:#fde8c6;--crit-soft:#fadcd8;--good-soft:#d3efdb;
---shadow:0 1px 2px rgba(70,55,20,.05),0 8px 22px rgba(70,55,20,.05)"""
+--shadow:0 1px 2px rgba(70,55,20,.05),0 10px 26px rgba(70,55,20,.05)"""
 _DARK = """color-scheme:dark;
 --body-track:.006em;--page:#17171c;--surface:#212228;--soft:#1c1d23;--soft2:#2b2c35;--ink:#ebe8e0;--ink2:#aaa7b0;--line:#30313b;--axis:#4b4c58;
 --accent:#4b64d9;--accent-text:#aab8ff;--accent-soft:#2b3358;--link:#aab8ff;
+--bar:#6672b5;--grad:linear-gradient(140deg,#2b3f99,#3a3590 70%,#4b3a94);
 --butter:#38351f;--mint:#1f3a2f;--peach:#3f2f20;--lavender:#2f2a47;--rose:#3f2637;--cobalt:#32469a;
 --s1:#8ea1ff;--s2:#e58d5e;--s3:#5fc48b;--rest:#4b4c58;--track:#30313b;
 --good:#5fc48b;--warn:#e5a24c;--crit:#f08c82;
@@ -106,7 +108,7 @@ font-size:var(--fs-cap);font-weight:600}
 main.wrap{padding-top:8px;padding-bottom:112px}
 .head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:10px 16px;margin:10px 0 20px}
 .head .muted{margin-top:6px;max-width:68ch}
-.greet{margin:2px 0 4px}
+.greet{margin:2px 0 14px}
 .greet .stamp{font:500 var(--fs-sm)/1.4 var(--mono);color:var(--ink2);margin-bottom:4px}
 .card-head.sect{margin:20px 0 12px}
 footer.foot{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 16px;padding:18px 4px 4px;
@@ -123,36 +125,46 @@ main.wrap{padding-bottom:36px}}
 @media (min-width:900px) and (max-width:1099px){.tabs a i{display:none}.tabs a{padding:0 13px}}
 
 /* kartu & panel pastel */
-.card,.tile{background:var(--surface);border-radius:28px}
-.card{position:relative;padding:22px;margin:0 0 16px}
+.card,.tile{background:var(--surface);border-radius:22px;box-shadow:var(--shadow)}
+.card{position:relative;padding:20px;margin:0 0 14px}
 .card-head{display:flex;align-items:center;gap:10px;margin-bottom:14px}
 .card-head .aside{margin-left:auto;font-size:var(--fs-sm);color:var(--ink2);text-align:right}
-.ci{display:grid;place-items:center;color:var(--accent-text)}
-.ci svg.ic{width:24px;height:24px}
+.ci{display:grid;place-items:center;flex:none;color:var(--accent-text)}
+.ci svg.ic{width:22px;height:22px}
 .ci.warn{color:var(--warn)}
+.card-head .ci{width:36px;height:36px;border-radius:12px;background:var(--accent-soft);color:var(--ink)}
+.card-head .ci.warn{background:var(--warn-soft);color:var(--warn)}
 .badge-ic{display:grid;place-items:center;width:38px;height:38px;border-radius:14px;background:var(--accent-soft);
 color:var(--accent-text)}
 .lic{display:grid;place-items:center;flex:none;width:42px;height:42px;border-radius:15px;color:var(--ink)}
 .p-butter{background:var(--butter)!important}.p-mint{background:var(--mint)!important}
 .p-peach{background:var(--peach)!important}.p-lavender{background:var(--lavender)!important}
 .p-rose{background:var(--rose)!important}
-/* di atas warna, teks sekunder diturunkan dari warna teks utama (bukan abu-abu) agar tetap jelas */
-.card.panel,.tile[class*=" p-"]{--ink2:color-mix(in srgb,var(--ink) 82%,transparent)}
-.p-cobalt{background:var(--cobalt)!important;color:#fff}
+/* kartu dan petak tetap putih; warna nadanya hanya di kotak ikon */
+.card[class*=" p-"],.tile[class*=" p-"]{background:var(--surface)!important}
+.card.p-butter>.card-head .ci,.tile.p-butter svg.ic{background:var(--butter)}
+.card.p-mint>.card-head .ci,.tile.p-mint svg.ic{background:var(--mint)}
+.card.p-peach>.card-head .ci,.tile.p-peach svg.ic{background:var(--peach)}
+.card.p-lavender>.card-head .ci,.tile.p-lavender svg.ic{background:var(--lavender)}
+.card.p-rose>.card-head .ci,.tile.p-rose svg.ic{background:var(--rose)}
+.tile svg.ic{width:30px;height:30px;padding:5px;border-radius:10px;color:var(--ink)}
+.p-cobalt{background:var(--grad)!important;color:#fff}
+.tile.p-cobalt{background:var(--grad)!important}
+.tile.p-cobalt svg.ic{background:rgba(255,255,255,.18);color:#fff}
 .p-cobalt .sub,.tile.p-cobalt .tile-label,.tile.p-cobalt .note{color:inherit;opacity:.9}
 .sticker{position:absolute;top:-9px;right:22px;transform:rotate(2deg);padding:5px 14px;border-radius:999px;
 font-size:var(--fs-cap);font-weight:700;letter-spacing:.02em;text-transform:uppercase;white-space:nowrap;
 transition:transform .18s cubic-bezier(.34,1.56,.64,1)}
 .sticker:hover{transform:rotate(2deg) scale(1.05)}
 .sticker.p-peach,.sticker.p-butter,.sticker.p-mint,.sticker.p-lavender,.sticker.p-rose{color:var(--ink)}
-.cols{display:grid;grid-template-columns:minmax(0,1fr);column-gap:16px}
+.cols{display:grid;grid-template-columns:minmax(0,1fr);column-gap:14px}
 @media (min-width:900px){.cols{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
 .cols.r57{grid-template-columns:minmax(0,5fr) minmax(0,7fr)}
 .cols.r75{grid-template-columns:minmax(0,7fr) minmax(0,5fr)}
 .cols.tall{align-items:stretch}.cols.tall>div:first-child>.card{height:calc(100% - 16px);display:flex;flex-direction:column}
 .cols.tall>div:first-child>.card>.more:last-child{margin-top:auto}}
 .cols>div{min-width:0}
-.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:0 0 16px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:0 0 14px}
 .tile{display:flex;flex-direction:column;justify-content:space-between;gap:14px;padding:18px 20px;min-width:0}
 .tile-label{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:var(--fs-sm);font-weight:600;
 color:var(--ink2)}
@@ -161,20 +173,13 @@ color:var(--ink2)}
 .tile.strong b{font-size:2.375rem}
 .tile .note{font-size:var(--fs-cap);color:var(--ink2);line-height:1.4}
 .card .tiles{margin-bottom:0;grid-template-columns:repeat(auto-fit,minmax(110px,1fr))}
-.card .tile{background:var(--soft);padding:16px 18px}
-.card.panel .tile{background:var(--surface)}
+.card .tile{background:var(--soft);padding:16px 18px;box-shadow:none}
 @media (max-width:899px){.tiles>.tile:last-child:nth-child(odd){grid-column:1/-1}}
 @media (max-width:520px){.tile{padding:16px}.tile b{font-size:1.375rem;overflow-wrap:break-word}.tile.strong b{font-size:2rem}
 .card{padding:20px}}
-.panel .empty,.panel .more,.panel .notice,.panel .searchbar{background:var(--surface)}
-.panel .track{background:var(--surface)}
-.panel ul.list{display:grid;gap:8px}
-.panel ul.list li{background:var(--surface);border-radius:20px;padding:13px 16px;border:0}
-.panel ul.list li:last-child{padding-bottom:13px}
-
 /* angka utama */
-.hero{position:relative;overflow:hidden;color:#fff;border-radius:28px;padding:24px 24px 20px;margin:0 0 16px;
-background:var(--cobalt)}
+.hero{position:relative;overflow:hidden;color:#fff;border-radius:22px;padding:24px 24px 20px;margin:0 0 14px;
+background:var(--grad)}
 .hero::after{content:"";position:absolute;right:-60px;top:-80px;width:230px;height:230px;border-radius:50%;
 background:rgba(255,255,255,.08)}
 .hero-label{font-size:var(--fs-sm);font-weight:600;opacity:.9}
@@ -188,12 +193,13 @@ font-variant-numeric:tabular-nums}
 .hero-extra div{flex:1 1 140px;background:rgba(255,255,255,.14);border-radius:18px;padding:10px 14px}
 .hero-extra span{display:block;font-size:var(--fs-cap);opacity:.9}
 .hero-extra b{font-size:1.125rem}
-.hero.flat{background:var(--surface);color:var(--ink);border-radius:22px;padding:18px 20px;margin:0 0 12px}
+.hero.flat{background:var(--soft);color:var(--ink);border-radius:16px;padding:16px 18px;margin:0 0 12px}
 .hero.flat::after{display:none}
+.hero.flat .hero-value{font-size:2.125rem}
 .hero.flat .hero-bar{background:var(--soft2)}
 .hero.flat .hero-bar i{background:var(--accent)}
 .hero.flat .hero-bar i.over{background:var(--crit)}
-.hero.flat .hero-extra div{background:var(--soft)}
+.hero.flat .hero-extra div{background:var(--surface)}
 
 /* pil, tautan lanjut, kosong */
 .pill{display:inline-block;padding:2px 11px;border-radius:999px;font-size:var(--fs-cap);font-weight:700;letter-spacing:.02em;
@@ -323,6 +329,79 @@ font-weight:600}
 .filters label.search svg.ic{position:absolute;left:16px;top:12px;color:var(--ink2);pointer-events:none}
 .filters label.search input{padding-left:44px}
 .filters .reset{text-align:center;font-size:var(--fs-sm)}
+
+/* bento Beranda */
+.bento{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:0 0 14px}
+.bento .card{margin:0;min-width:0}
+.bento .wide{grid-column:1/-1}
+.bento>.b-ring{grid-row:span 2}
+.bento>.side{display:contents}
+.b-money{order:1}.b-ring{order:2}.b-tasks{order:3}.b-jobs{order:4}.b-debt{order:5}.b-week{order:6}
+.b-todo{order:7}.b-pos{order:8}.b-bills{order:9}
+.money{background:var(--grad)!important;color:#fff;display:flex;flex-direction:column}
+.money .big{display:block;font:600 clamp(2.25rem,9vw,3rem)/1.1 var(--display);letter-spacing:-.015em;margin:8px 0 2px;
+font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.money p{margin:0;font-size:var(--fs-sm);opacity:.92}
+.money .cyc{height:6px;border-radius:99px;background:rgba(255,255,255,.26);margin:16px 0 0;overflow:hidden}
+.money .cyc i{display:block;height:100%;border-radius:99px;background:#fff}
+.money .split{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:auto;padding-top:14px}
+.money .split div{background:rgba(255,255,255,.15);border-radius:14px;padding:9px 12px}
+.money .split span{display:block;font-size:var(--fs-cap);opacity:.92}
+.money .split b{font-size:var(--fs-body);font-variant-numeric:tabular-nums}
+.money-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.money-top a{display:inline-flex;align-items:center;gap:4px;min-height:32px;color:inherit;font-size:var(--fs-cap);
+font-weight:700}
+.money-top svg.ic{width:16px;height:16px}
+.top-line{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.top-line h2{font-size:1.05rem}
+.top-line a{display:inline-flex;align-items:center;gap:4px;font-size:var(--fs-cap);font-weight:700;color:var(--accent-text);
+min-height:32px}
+.top-line a svg.ic{width:16px;height:16px}
+.top-line>svg.ic{color:var(--accent-text)}
+.ringbox{display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px}
+.ringbox .top-line{align-self:stretch}
+.ring{width:132px;height:132px;max-width:100%;aspect-ratio:1;border-radius:50%;display:grid;place-items:center}
+.ring>div{width:80%;height:80%;border-radius:50%;background:var(--surface);display:grid;place-content:center}
+.ring b{font:600 1.5rem/1.1 var(--display);font-variant-numeric:tabular-nums}
+.ring span{font-size:var(--fs-cap);color:var(--ink2)}
+.ringbox .sub{font-size:var(--fs-cap)}
+.stat{display:flex;flex-direction:column;justify-content:space-between;gap:6px}
+.stat .num{font:600 2.25rem/1.1 var(--display);font-variant-numeric:tabular-nums}
+.stat.accent .num{color:var(--accent-text)}
+.stat .sub{font-size:var(--fs-cap)}
+.week{display:flex;align-items:flex-end;gap:6px;margin-top:12px}
+.week a{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:4px;color:var(--ink2);border-radius:8px}
+.week a:hover{text-decoration:none;background:var(--soft)}
+.week em{font-style:normal;font-size:var(--fs-cap);font-weight:700;color:var(--ink);height:20px;white-space:nowrap}
+.week i{display:block;width:100%;max-width:22px;border-radius:4px 4px 0 0;background:var(--bar)}
+.week small{width:100%;text-align:center;font-size:var(--fs-cap);border-top:1px solid var(--axis);padding-top:4px}
+.week a.now i{background:var(--accent-text)}
+.week a.now small{color:var(--ink);font-weight:700}
+.pos-row{display:block;color:inherit;margin-top:12px}
+.pos-row:first-of-type{margin-top:4px}
+.pos-row>span:first-child{display:flex;justify-content:space-between;flex-wrap:wrap;gap:2px 8px;font-size:var(--fs-sm)}
+.pos-row .muted{font-variant-numeric:tabular-nums}
+.pos-row .track{display:block;height:8px;margin:6px 0 0}
+.pos-row .fill{display:block}
+.fill.done{background:var(--good)}
+.pin-head{display:flex;align-items:center;gap:8px;margin:14px 0 2px;color:var(--warn);font-size:var(--fs-sm);font-weight:700}
+.b-debt{background:var(--warn-soft)!important}
+.b-debt .debt{margin:0}.b-debt .notice{background:transparent;padding:0}
+.b-debt ul.list li{border-color:rgba(120,90,20,.18)}
+@media (min-width:900px){
+.bento{grid-template-columns:repeat(12,minmax(0,1fr));gap:14px}
+.bento .wide{grid-column:auto}
+.bento>.b-ring{grid-row:auto}
+.bento>*{order:0!important}
+.bento>.b-money{grid-column:span 5}
+.bento>.b-ring{grid-column:span 3}
+.bento>.b-tasks{display:none}
+.bento>.b-week{grid-column:span 4}
+.bento>.b-todo{grid-column:span 5;align-self:start}
+.bento>.b-pos{grid-column:span 4;align-self:start}
+.bento>.side{display:grid;grid-column:span 3;gap:14px;align-content:start}
+.side>*{order:0!important}
+.b-bento-empty{grid-column:span 8!important}}
 
 /* yang bisa diketuk: grafik dan meter menuju rincian */
 a.tap{display:block;color:inherit;border-radius:16px;margin:0 0 16px;padding:4px 6px;margin-left:-6px;margin-right:-6px}

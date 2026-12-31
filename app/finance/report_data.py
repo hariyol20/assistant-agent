@@ -315,6 +315,19 @@ def finance_data(s: Session, cycles: list[BudgetCycle], cycle: BudgetCycle, toda
     return data
 
 
+def recent_spending(s: Session, today: date, days: int = 7) -> list[tuple[date, int]]:
+    """Pengeluaran variabel (makan dan lain-lain) per hari, `days` hari terakhir, terlama dulu; hari kosong = 0."""
+    first = today - timedelta(days=days - 1)
+    totals = dict(s.execute(
+        select(Transaction.tx_date, func.sum(Transaction.amount))
+        .join(Category, Transaction.category_id == Category.id)
+        .where(Transaction.type == "expense", Transaction.deleted_at.is_(None), Category.kind == "variable",
+               Transaction.tx_date >= first, Transaction.tx_date <= today)
+        .group_by(Transaction.tx_date)
+    ).tuples().all())
+    return [(first + timedelta(days=i), int(totals.get(first + timedelta(days=i), 0))) for i in range(days)]
+
+
 def today_figures(s: Session, cycle: BudgetCycle, today: date) -> TodayFigures:
     """Angka jatah hari ini, persis sumber yang dipakai bot (`compute_status`)."""
     st = compute_status(s, cycle, today)

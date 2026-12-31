@@ -849,6 +849,16 @@ karakter deskripsi yang dilihat. Perbaikan di `app/jobs/score.py`:
 - "daftar KPP Mining" tersimpan "KPP Mining" (kata dibuang LLM): `_keep_verb` mengambilnya lagi dari pesan.
 - Tes: `tests/test_log_dec30.py`.
 
+## 11jj. Tampilan "bento hangat" (31 Des 2026; permintaan pengguna, arah A dipilih dari dua contoh; tanpa migrasi)
+- Menggantikan gaya panel pastel §11q: kartu putih berbayang di latar krem; warna pastel hanya di kotak ikon. Nama kelas
+  `p-butter`, `p-mint`, dst. tetap dipakai.
+- Beranda (`web/modules/home.py`): kartu "Uang saat ini" (angka sama dengan Keuangan, `money_now`), lingkaran sisa jatah
+  makan (CSS `conic-gradient`), grafik 7 hari (`report_data.recent_spending`, hanya pos variabel), to-do, anggaran per pos,
+  lowongan, utang, tagihan. Di HP ketiga modul terlihat di layar pertama. "Disematkan" kini berjudul sendiri di bawah
+  tugas hari ini (dulu menimpa daftarnya).
+- Tetap tanpa JavaScript/CDN. Batang grafik kontras >= 3:1 terhadap kartu.
+- Tes: `tests/test_web_beranda.py`.
+
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
 - Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python

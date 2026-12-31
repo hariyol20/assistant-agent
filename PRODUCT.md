@@ -49,8 +49,8 @@ Angka dan tanggal selalu dihitung serta divalidasi oleh kode; AI hanya memilih a
 ## Brand Commitments
 
 - Nama di antarmuka: "Asisten".
-- Rancangan acuan dari pengguna: folder `../UI dashboard Moderen/` (di luar repo, 5 halaman HTML). Pengguna sudah
-  menyetujui penerapannya.
+- Gaya saat ini "bento hangat" (dipilih pengguna 31 Des 2026; HANDOFF §11jj): kartu putih di latar krem, kobalt
+  sebagai warna utama. Menggantikan rancangan panel pastel dari folder `../UI dashboard Moderen/`.
 - Dua tampilan, terang dan gelap, keduanya harus lembut di mata. Pilihan "ikuti perangkat" tetap ada.
 
 ## Evidence on Hand
