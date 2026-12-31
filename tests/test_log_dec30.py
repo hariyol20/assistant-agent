@@ -5,6 +5,7 @@ from datetime import date
 import pytest
 from sqlalchemy import select
 
+from app.codes import has_code, strip_codes
 from app.finance.parsing import parse_items
 from app.models import Task
 from tests.test_backdate import rows
@@ -74,3 +75,22 @@ def test_kata_daftar_tetap_di_judul(session_factory, talk_llm, fake_llm, llm_tit
         {"title": llm_title, "date_text": "31 desember", "time_text": "jam 20.00"}]}))
     talk_llm("daftar KPP Mining 31 desember jam 20.00")
     assert titles(session_factory) == ["Daftar KPP Mining"]
+
+
+@pytest.mark.parametrize("text", ["warteg 15K@mknmm", "warteg 15rb@mknmm", "warteg 15ribu@MKNMM", "warteg 15000@mknmm"])
+def test_kode_menempel_ke_nominal(session_factory, talk, text):
+    assert has_code(text, "MKNMM") and "@" not in strip_codes(text)
+    start(talk)
+    talk(text)
+    assert names(session_factory) == [("Warteg", "Makan & Minum", 15_000)]
+
+
+def test_pindah_menempel_ke_nominal(session_factory, talk):
+    start(talk)
+    reply = talk("300rb@pindah @lain")
+    assert "Pindah dari tabungan" in reply
+
+
+@pytest.mark.parametrize("text", ["kirim ke budi@lain.com", "email anak2k@todo.id", "halo@pin"])
+def test_alamat_email_bukan_kode(text):
+    assert strip_codes(text) == text

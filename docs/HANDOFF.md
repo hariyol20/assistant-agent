@@ -859,6 +859,12 @@ karakter deskripsi yang dilihat. Perbaikan di `app/jobs/score.py`:
 - Tetap tanpa JavaScript/CDN. Batang grafik kontras >= 3:1 terhadap kartu.
 - Tes: `tests/test_web_beranda.py`.
 
+## 11kk. Kode yang menempel ke nominal (31 Des 2026; tanpa migrasi)
+- "... 15K@mknmm" tidak dikenali (huruf sebelum @ dianggap alamat email), jadi namanya tersimpan dengan "@mknmm" dan
+  pesannya jatuh ke LLM (error `tool_use_failed`). Akhiran nominal (k, rb, ribu, jt, juta) sebelum @ kini diterima
+  (`codes.CODE_BEFORE`, dipakai juga untuk @PINDAH).
+- Tes: `tests/test_log_dec30.py`.
+
 ## 12. Yang belum terverifikasi / harus dicek
 - Sintaks dan otentikasi Vercel Schedules (beta): https://vercel.com/docs/schedules , /docs/schedules/configuration , /docs/schedules/limits
 - Batas fungsi/bandwidth Hobby: https://vercel.com/docs/limits ; Python runtime: https://vercel.com/docs/functions/runtimes/python

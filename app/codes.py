@@ -19,8 +19,10 @@ PIN = "PIN"  # sematkan: tugas penting yang diingatkan tiap pagi dan malam
 MOVE = "PINDAH"  # tabungan dipindah ke satu pos: menambah anggaran pos itu dan jadi utang
 CODES = (TODO, PIN, LOAN, MOVE, *CODE_CATEGORIES)
 
+# Di depan @ tidak boleh huruf (supaya alamat email bukan kode), kecuali akhiran nominal: "15K@mknmm", "1,5jt@tbg".
+CODE_BEFORE = r"(?:(?<![A-Za-z_/@.])|(?<=\dk)|(?<=\drb)|(?<=\djt)|(?<=\dribu)|(?<=\djuta))"
 # Satu spasi sesudah @ masih diterima ("@ mknmm" dari keyboard HP).
-_CODE_RE = re.compile(r"(?<![A-Za-z_/@.])@[ \t]?(" + "|".join(CODES) + r")(?![\w@]|\.\w)", re.I)
+_CODE_RE = re.compile(CODE_BEFORE + r"@[ \t]?(" + "|".join(CODES) + r")(?![\w@]|\.\w)", re.I)
 _ASK_RE = re.compile(r"^(?:apa\s+)?(?:daftar\s+|list\s+)?kode(?:\s*unik)?(?:nya)?(?:\s+apa(?:\s+(?:aja|saja))?)?[\s?!.]*$", re.I)
 _LAST_WORD_RE = re.compile(r"(?<![\w./@])@([A-Za-z]{2,10})[\s.!]*$")
 _FILLER = {"ya", "yaa", "dong", "deh", "aja", "saja", "tolong", "makasih", "thanks", "nih", "kak"}

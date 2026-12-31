@@ -16,7 +16,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.codes import CODE_CATEGORIES, CODE_HELP, LOAN, MOVE, PIN, TODO, asks_codes, code_category, has_code, split_coded, strip_codes, unknown_code
+from app.codes import CODE_BEFORE, CODE_CATEGORIES, CODE_HELP, LOAN, MOVE, PIN, TODO, asks_codes, code_category, has_code, split_coded, strip_codes, unknown_code
 from app.config import Settings
 from app.errors import log_error
 from app.finance.fmt import WIB, rp, tgl, today_wib
@@ -810,7 +810,7 @@ _TARGET_RE = re.compile(
 _MOVE_RE = re.compile(
     r"^(?:tolong\s+)?(?:pindah(?:kan|in)?|ambil(?:kan)?|tarik)\s+(?P<amt>.+?)\s+dari\s+tabungan"
     r"(?:\s+(?:ke|buat|untuk)\s+(?:uang\s+|pos\s+|kategori\s+)?(?P<pos>.+?))?[\s.!]*$", re.I)
-_MOVE_CODE_RE = re.compile(r"(?<![A-Za-z_/@.])@[ \t]?" + MOVE + r"(?![\w@])", re.I)
+_MOVE_CODE_RE = re.compile(CODE_BEFORE + r"@[ \t]?" + MOVE + r"(?![\w@])", re.I)
 
 
 def move_route(ctx: Ctx, text: str) -> tuple[str, str] | None:
